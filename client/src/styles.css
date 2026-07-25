@@ -477,8 +477,9 @@ textarea {
   margin-top: -11%;
   background: #fff;
   border-radius: 50%;
+  scale: 1;
   transition: transform 0.32s cubic-bezier(0.34, 1.06, 0.64, 1);
-  animation: dot-appear 0.24s ease-out;
+  animation: dot-enter 0.28s cubic-bezier(0.3, 0.7, 0.35, 1);
 }
 
 /* ---------- lobby ---------- */
@@ -767,20 +768,21 @@ textarea {
   margin-top: -11%;
   background: #fff;
   border-radius: 50%;
+  scale: 1;
   transition: transform 0.32s cubic-bezier(0.34, 1.06, 0.64, 1);
-  animation: dot-appear 0.24s ease-out;
+  animation: dot-enter 0.28s cubic-bezier(0.3, 0.7, 0.35, 1);
 }
 
-/* `scale` is its own property, so it composes with the positioning transform
-   instead of fighting it. */
-@keyframes dot-appear {
+/* Only a `from` is given, so the end of the animation is whatever the dot's own
+   style says — which lets one animation cover both fading in on the spot and
+   splitting out from the centre, chosen by the custom properties. `scale` is
+   its own property, so it composes with the positioning transform rather than
+   fighting it. */
+@keyframes dot-enter {
   from {
-    scale: 0;
-    opacity: 0;
-  }
-  to {
-    scale: 1;
-    opacity: 1;
+    transform: var(--enter-from);
+    scale: var(--enter-scale);
+    opacity: var(--enter-opacity);
   }
 }
 

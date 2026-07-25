@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Cell, CellUpdate, GameState } from '../../../shared/types';
 import type { MoveEvent } from '../App';
 import { GREY, colorFor } from '../colors';
-import { dotPositions, dotTransform } from '../dots';
+import { dotPositions, dotStyle } from '../dots';
 
 type Dir = 'up' | 'down' | 'left' | 'right';
 
@@ -180,8 +180,12 @@ export default function Board({
             >
               {owner != null && cell.dots > 0 && circleColor && (
                 <span className="circle" style={{ backgroundColor: circleColor }}>
-                  {dotPositions(cell.dots).map((dot, i) => (
-                    <span key={i} className="dot" style={{ transform: dotTransform(dot) }} />
+                  {dotPositions(cell.dots).map((dot, i, all) => (
+                    <span
+                      key={i}
+                      className="dot"
+                      style={dotStyle(dot, all.length) as React.CSSProperties}
+                    />
                   ))}
                 </span>
               )}
