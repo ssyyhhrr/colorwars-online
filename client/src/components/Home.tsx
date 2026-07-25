@@ -22,15 +22,17 @@ export default function Home({
   return (
     <div className="card home">
       <h1 className="title">
-        {title.split('').map((ch, i) =>
-          ch === ' ' ? (
-            <span key={i}>&nbsp;</span>
-          ) : (
-            <span key={i} style={{ color: PLAYER_COLORS[i % PLAYER_COLORS.length].main }}>
-              {ch}
-            </span>
-          ),
-        )}
+        <span className="title-box">
+          {title.split('').map((ch, i) =>
+            ch === ' ' ? (
+              <span key={i}>&nbsp;</span>
+            ) : (
+              <span key={i} style={{ color: PLAYER_COLORS[i % PLAYER_COLORS.length].main }}>
+                {ch}
+              </span>
+            ),
+          )}
+        </span>
         <span className="title-online">online</span>
       </h1>
       <p className="subtitle">
