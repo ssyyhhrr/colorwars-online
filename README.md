@@ -28,6 +28,12 @@ npm install
 npm run dev        # server on :3001, client (with HMR) on http://localhost:5173
 ```
 
+Both ports fall back automatically if something else is already using them: the game server
+walks up from 3001 (3002, 3003, …) and Vite picks its own free port. The dev script waits for
+the server to report the port it actually got and points the client's proxy at it, so you can
+run this alongside other local apps without configuring anything. Watch the startup output for
+the URL to open.
+
 ## Production
 
 ```bash
@@ -38,11 +44,16 @@ npm start          # serves the built client + game server on :3001 (or $PORT)
 The whole app is a single Node process (Express + Socket.IO), so it can be deployed to any
 host that supports WebSockets (Render, Railway, Fly.io, a VPS, …).
 
+If `PORT` is set (as hosting platforms do), the server binds to exactly that port and fails
+loudly if it is taken — a host routes traffic to the port it assigned, so quietly moving
+elsewhere would make the app unreachable. Fallback only applies when we choose the port.
+
 ## Tests
 
 `scripts/e2e.ts` plays a full two-player game over real sockets (create/join room, placements,
 explosions, disconnect → pause → rejoin → resume, leave → abandon → win). Start a server on
-port 3101 first, then run `npm run e2e`.
+port 3101 first, then run `npm run e2e`. Set `E2E_URL` to test a different address — pointing
+it at the Vite dev server also exercises the WebSocket proxy.
 
 ## Project layout
 

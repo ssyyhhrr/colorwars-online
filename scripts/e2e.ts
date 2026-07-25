@@ -3,7 +3,8 @@
 //   npm run e2e
 import { io, Socket } from 'socket.io-client';
 
-const URL = 'http://localhost:3101';
+// Point at a running server, or at the Vite dev server to exercise its proxy too.
+const URL = process.env.E2E_URL ?? 'http://localhost:3101';
 
 function emitAck(sock: Socket, event: string, payload?: unknown): Promise<any> {
   return new Promise((resolve, reject) => {
