@@ -744,14 +744,12 @@ textarea {
   transition: background-color 0.2s ease;
 }
 
-/* Gentle, because a circle often appears exactly where a projectile just
-   arrived — a big pop would read as the arrival being thrown away and replaced. */
 @keyframes pop {
   0% {
-    transform: scale(0.88);
+    transform: scale(0.55);
   }
-  60% {
-    transform: scale(1.04);
+  70% {
+    transform: scale(1.12);
   }
   100% {
     transform: scale(1);
@@ -788,9 +786,7 @@ textarea {
   }
 }
 
-/* Whole copies of the bursting circle, thrown into the neighbouring squares.
-   They are the same size and carry the same single dot as the circle each one
-   becomes on arrival, so the handover at the far end is seamless. */
+/* A copy of the bursting circle, thrown into the neighbouring square. */
 .projectile {
   position: absolute;
   left: 10%;
@@ -799,70 +795,44 @@ textarea {
   height: 80%;
   border-radius: 50%;
   pointer-events: none;
-  /* Thrown hard, then settling — an explosion, not a glide. */
-  animation-timing-function: cubic-bezier(0.16, 0.85, 0.35, 1);
+  animation-timing-function: cubic-bezier(0.32, 0.02, 0.3, 1);
   animation-fill-mode: forwards;
-}
-
-.projectile-dot {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 22%;
-  height: 22%;
-  margin-left: -11%;
-  margin-top: -11%;
-  background: #fff;
-  border-radius: 50%;
-}
-
-/* The remains of the circle that went off, blown outwards and faded. */
-.burst-flash {
-  position: absolute;
-  left: 10%;
-  top: 10%;
-  width: 80%;
-  height: 80%;
-  border-radius: 50%;
-  pointer-events: none;
-  animation-name: burst-out;
-  animation-timing-function: ease-out;
-  animation-fill-mode: forwards;
-}
-
-@keyframes burst-out {
-  from {
-    transform: scale(1);
-    opacity: 0.85;
-  }
-  to {
-    transform: scale(1.6);
-    opacity: 0;
-  }
 }
 
 /* 125% of a projectile is exactly one cell, since it is 80% of one. */
 @keyframes fly-up {
+  from {
+    transform: translateY(0) scale(0.5);
+  }
   to {
-    transform: translateY(calc(-125% - var(--gap)));
+    transform: translateY(calc(-125% - var(--gap))) scale(1);
   }
 }
 
 @keyframes fly-down {
+  from {
+    transform: translateY(0) scale(0.5);
+  }
   to {
-    transform: translateY(calc(125% + var(--gap)));
+    transform: translateY(calc(125% + var(--gap))) scale(1);
   }
 }
 
 @keyframes fly-left {
+  from {
+    transform: translateX(0) scale(0.5);
+  }
   to {
-    transform: translateX(calc(-125% - var(--gap)));
+    transform: translateX(calc(-125% - var(--gap))) scale(1);
   }
 }
 
 @keyframes fly-right {
+  from {
+    transform: translateX(0) scale(0.5);
+  }
   to {
-    transform: translateX(calc(125% + var(--gap)));
+    transform: translateX(calc(125% + var(--gap))) scale(1);
   }
 }
 
