@@ -149,7 +149,16 @@ export default function HowToPlay({ onClose }: { onClose: () => void }) {
         <div className="modal-head">
           <h2 id="how-to-play-title">How to play</h2>
           <button ref={closeRef} className="modal-close" onClick={onClose} aria-label="Close">
-            ×
+            {/* Drawn rather than the × glyph, whose font metrics leave it sitting
+                low in the circle. A symmetric path centres exactly. */}
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path
+                d="M7 7 L17 17 M17 7 L7 17"
+                stroke="currentColor"
+                strokeWidth="2.6"
+                strokeLinecap="round"
+              />
+            </svg>
           </button>
         </div>
 
