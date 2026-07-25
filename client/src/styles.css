@@ -426,15 +426,6 @@ textarea {
   line-height: 1.45;
 }
 
-.modal-note {
-  font-size: 0.8rem;
-  color: #8a887e;
-  line-height: 1.5;
-  background: #f8f6ec;
-  border-radius: 14px;
-  padding: 12px 14px;
-}
-
 .mini-board {
   display: grid;
   gap: 3px;

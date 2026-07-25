@@ -166,13 +166,6 @@ export default function HowToPlay({ onClose }: { onClose: () => void }) {
               </div>
             </section>
           ))}
-
-          <p className="modal-note">
-            Boards scale with the group: 5×5 for 2 players, 7×7 for 3–4, 9×9 for 5–6 and 11×11 for
-            7–8. You get 30 seconds a turn, and if someone drops out the game pauses for a minute
-            while they reconnect — if they don’t come back their circles turn grey, and anyone can
-            capture them.
-          </p>
         </div>
 
         <button className="btn primary" onClick={onClose}>
