@@ -24,6 +24,16 @@ button {
   cursor: pointer;
 }
 
+/* Form controls don't inherit the page font, so without this they fall back to
+   the browser default (Arial on Windows). font-family rather than the `font`
+   shorthand, so they don't also pick up the surrounding label's bold weight. */
+input,
+select,
+textarea {
+  font-family: inherit;
+  color: inherit;
+}
+
 .app {
   min-height: 100%;
   display: flex;
