@@ -30,23 +30,23 @@ export function dotPositions(dots: number): DotSpec[] {
         { angle: 120, radius: TRIANGLE_R },
         { angle: 240, radius: TRIANGLE_R },
       ];
-    // The square corners are ordered so each of the three existing dots turns
-    // anticlockwise into the nearest corner (0→-45, 120→45, 240→135), leaving
-    // the bottom-left corner for the newly added fourth dot.
+    // Ordered so the three existing dots each turn anticlockwise into a corner
+    // (0→-45, 120→45, 240→225), leaving the bottom-right corner last — that is
+    // the one the newly added fourth dot fades into.
     case 4:
       return [
         { angle: -45, radius: SQUARE_R },
         { angle: 45, radius: SQUARE_R },
-        { angle: 135, radius: SQUARE_R },
         { angle: 225, radius: SQUARE_R },
+        { angle: 135, radius: SQUARE_R },
       ];
     default:
       // 5+ only appears transiently mid-chain.
       return [
         { angle: -45, radius: SQUARE_R },
         { angle: 45, radius: SQUARE_R },
-        { angle: 135, radius: SQUARE_R },
         { angle: 225, radius: SQUARE_R },
+        { angle: 135, radius: SQUARE_R },
         { angle: 0, radius: 0 },
       ];
   }
