@@ -300,30 +300,36 @@ textarea {
   text-align: center;
 }
 
+/* Flex-centred rather than baseline-aligned: the badge and the label are
+   different font sizes, so sitting them on a shared baseline left the circle
+   low and the text high. */
 .how-to-play-btn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   margin-top: 16px;
   padding: 9px 18px;
   border-radius: 999px;
   font-weight: 700;
   font-size: 0.88rem;
+  line-height: 1;
   color: #6d6b61;
   background: rgba(255, 255, 255, 0.55);
   transition: background 0.15s ease, transform 0.08s ease;
 }
 
 .how-to-play-btn span {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   justify-content: center;
   width: 18px;
   height: 18px;
-  margin-right: 5px;
   border-radius: 50%;
   background: #9d9b92;
   color: #fff;
   font-size: 0.72rem;
   font-weight: 900;
-  vertical-align: -3px;
+  line-height: 1;
 }
 
 .how-to-play-btn:hover {
