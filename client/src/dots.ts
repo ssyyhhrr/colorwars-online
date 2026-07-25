@@ -16,8 +16,11 @@ const SQUARE_R = 26.87;
 
 export function dotPositions(dots: number): DotSpec[] {
   switch (dots) {
+    // The angle is invisible at zero radius, but it still has to match the one
+    // this dot takes as a pair, otherwise growing the radius and turning the
+    // angle at once sweeps it out along a curve instead of straight outwards.
     case 1:
-      return [{ angle: 0, radius: 0 }];
+      return [{ angle: -90, radius: 0 }];
     case 2:
       return [
         { angle: -90, radius: 19 },
