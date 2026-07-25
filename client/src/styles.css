@@ -185,23 +185,18 @@ button {
 
 /* The halves meet on a straight vertical seam. Each word is a flex item sized
    by its own text, so the two panels are as wide as their word needs rather
-   than splitting the box evenly. Equal inner padding keeps the seam centred in
-   the gap between the words. */
+   than splitting the box evenly. Padding is uniform, so each word sits the same
+   distance from the seam as it does from its outer edge. */
 .title-word {
-  padding-top: 16px;
-  padding-bottom: 16px;
+  padding: 16px 28px;
 }
 
 .title-word-color {
   background: #f2756a;
-  padding-left: 28px;
-  padding-right: 16px;
 }
 
 .title-word-wars {
   background: #4fb3e8;
-  padding-left: 16px;
-  padding-right: 28px;
 }
 
 .title-online {
@@ -642,24 +637,14 @@ button {
   }
 
   .title-word {
-    padding-top: 13px;
-    padding-bottom: 13px;
-  }
-
-  .title-word-color {
-    padding-left: 22px;
-    padding-right: 12px;
-  }
-
-  .title-word-wars {
-    padding-left: 12px;
-    padding-right: 22px;
+    padding: 13px 22px;
   }
 
   .title-online {
     font-size: 0.78rem;
     padding: 5px 10px 5px 14px;
-    right: -10px;
+    /* Kept tighter than desktop so the badge stays inside the card at 320px. */
+    right: -4px;
     bottom: -11px;
   }
 
