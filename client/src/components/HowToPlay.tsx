@@ -47,36 +47,41 @@ const EXPLODE: MiniFrame[] = [
   ],
 ];
 
+// The rival keeps a circle in the corner throughout: without it they would be
+// wiped out by the first blast, the game would already be won, and the chain
+// would stop there rather than carrying on.
 const CHAIN: MiniFrame[] = [
   [
     [e, e, e],
     [e, cell(YOU, 4), cell(RIVAL, 3)],
-    [e, e, e],
+    [cell(RIVAL, 1), e, e],
   ],
   // The blast captures the rival circle, which tips it to 4 dots.
   [
     [e, cell(YOU, 1), e],
     [cell(YOU, 1), e, cell(YOU, 4)],
-    [e, cell(YOU, 1), e],
+    [cell(RIVAL, 1), cell(YOU, 1), e],
   ],
   // So it explodes in turn, and the reaction carries on.
   [
     [e, cell(YOU, 1), cell(YOU, 1)],
     [cell(YOU, 1), cell(YOU, 1), e],
-    [e, cell(YOU, 1), cell(YOU, 1)],
+    [cell(RIVAL, 1), cell(YOU, 1), cell(YOU, 1)],
   ],
 ];
 
+// A single legal blast: the four-dot circle bursts, and the two rival circles
+// it reaches are both captured, leaving them with nothing on the board.
 const WIN: MiniFrame[] = [
   [
-    [cell(YOU, 1), e, cell(RIVAL, 2)],
-    [e, cell(YOU, 2), cell(RIVAL, 1)],
+    [e, cell(RIVAL, 1), e],
+    [e, cell(YOU, 4), cell(RIVAL, 1)],
     [cell(YOU, 1), e, e],
   ],
   [
-    [cell(YOU, 1), e, cell(YOU, 1)],
-    [e, cell(YOU, 3), cell(YOU, 2)],
-    [cell(YOU, 1), e, e],
+    [e, cell(YOU, 2), e],
+    [cell(YOU, 1), e, cell(YOU, 2)],
+    [cell(YOU, 1), cell(YOU, 1), e],
   ],
 ];
 
@@ -116,7 +121,7 @@ const STEPS: Step[] = [
     title: 'Last one standing wins',
     body: 'Lose every circle and you’re out. Take the whole board and you win.',
     frames: WIN,
-    label: 'A board with two colours becoming a single colour',
+    label: 'A bursting circle capturing the last two rival circles on the board',
   },
 ];
 
