@@ -161,17 +161,39 @@ button {
 }
 
 .title-box {
-  display: block;
-  /* Dark plaque so the pastel letters pop, echoing the game's own colour pills. */
-  background: #3a3a34;
+  display: inline-flex;
+  align-items: stretch;
   border-radius: 22px;
-  padding: 16px 28px;
+  overflow: hidden;
   font-size: 2.6rem;
   font-weight: 900;
   letter-spacing: 0.02em;
   line-height: 1.1;
   white-space: nowrap;
+  color: #fff;
   box-shadow: 0 8px 20px rgba(60, 60, 40, 0.22);
+}
+
+/* The halves meet on a diagonal that echoes the tilted badge. Each half clips
+   its own side of the slant; the negative margin closes the gap between them. */
+.title-word {
+  padding-top: 16px;
+  padding-bottom: 16px;
+}
+
+.title-word-color {
+  background: #f2756a;
+  padding-left: 28px;
+  padding-right: 24px;
+  clip-path: polygon(0 0, 100% 0, calc(100% - 22px) 100%, 0 100%);
+}
+
+.title-word-wars {
+  background: #4fb3e8;
+  margin-left: -22px;
+  padding-left: 35px;
+  padding-right: 28px;
+  clip-path: polygon(22px 0, 100% 0, 100% 100%, 0 100%);
 }
 
 .title-online {
@@ -604,8 +626,22 @@ button {
 
   .title-box {
     font-size: 2.1rem;
-    padding: 13px 20px;
     border-radius: 18px;
+  }
+
+  .title-word {
+    padding-top: 13px;
+    padding-bottom: 13px;
+  }
+
+  .title-word-color {
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+
+  .title-word-wars {
+    padding-left: 30px;
+    padding-right: 20px;
   }
 
   .title-online {
