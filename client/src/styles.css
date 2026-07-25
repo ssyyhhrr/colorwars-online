@@ -306,10 +306,13 @@ textarea {
 .how-to-play-btn {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 7px;
-  margin-top: 16px;
-  padding: 9px 18px;
-  border-radius: 999px;
+  /* Matches the card, which is also the full width of .home-screen. */
+  width: 100%;
+  margin-top: 14px;
+  padding: 14px 18px;
+  border-radius: 18px;
   font-weight: 700;
   font-size: 0.88rem;
   line-height: 1;
