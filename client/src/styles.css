@@ -183,8 +183,10 @@ button {
   box-shadow: 0 12px 26px rgba(60, 60, 40, 0.26);
 }
 
-/* The halves meet on a diagonal that echoes the tilted badge. Each half clips
-   its own side of the slant; the negative margin closes the gap between them. */
+/* The halves meet on a straight vertical seam. Each word is a flex item sized
+   by its own text, so the two panels are as wide as their word needs rather
+   than splitting the box evenly. Equal inner padding keeps the seam centred in
+   the gap between the words. */
 .title-word {
   padding-top: 16px;
   padding-bottom: 16px;
@@ -193,16 +195,13 @@ button {
 .title-word-color {
   background: #f2756a;
   padding-left: 28px;
-  padding-right: 24px;
-  clip-path: polygon(0 0, 100% 0, calc(100% - 22px) 100%, 0 100%);
+  padding-right: 16px;
 }
 
 .title-word-wars {
   background: #4fb3e8;
-  margin-left: -22px;
-  padding-left: 35px;
+  padding-left: 16px;
   padding-right: 28px;
-  clip-path: polygon(22px 0, 100% 0, 100% 100%, 0 100%);
 }
 
 .title-online {
@@ -648,13 +647,13 @@ button {
   }
 
   .title-word-color {
-    padding-left: 20px;
-    padding-right: 20px;
+    padding-left: 22px;
+    padding-right: 12px;
   }
 
   .title-word-wars {
-    padding-left: 30px;
-    padding-right: 20px;
+    padding-left: 12px;
+    padding-right: 22px;
   }
 
   .title-online {
