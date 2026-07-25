@@ -234,6 +234,26 @@ button {
   font-size: 0.9rem;
 }
 
+/* Label on the left, player-count badge tucked against the right edge of the
+   input below it. */
+.field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.player-badge {
+  background: #f0ede0;
+  color: #6d6b61;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 3px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
 .field input,
 .code-input {
   border: 2px solid #dcd9cb;

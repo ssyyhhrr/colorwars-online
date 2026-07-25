@@ -28,11 +28,14 @@ export default function Home({
 
       <div className="card home">
         <p className="subtitle">
-          Fill your circles, set off chain reactions, and take over the whole board. 2–8 players.
+          Fill your circles, set off chain reactions, and take over the whole board.
         </p>
 
         <label className="field">
-          <span>Your name</span>
+          <span className="field-head">
+            <span>Your name</span>
+            <span className="player-badge">2–8 players</span>
+          </span>
           <input
             value={name}
             maxLength={16}
