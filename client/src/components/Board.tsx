@@ -2,7 +2,22 @@ import { useEffect, useRef, useState } from 'react';
 import type { Cell, CellUpdate, GameState } from '../../../shared/types';
 import type { MoveEvent } from '../App';
 import { GREY, colorFor } from '../colors';
-import { dotPositions } from '../dots';
+import { dotPositions, dotTransform } from '../dots';
+
+type Dir = 'up' | 'down' | 'left' | 'right';
+
+/** A circle mid-explosion: emptied, with a copy flying at each neighbour. */
+interface Burst {
+  r: number;
+  c: number;
+  color: string;
+  dirs: Dir[];
+  flyMs: number;
+}
+
+/** Beat before the first blast, so the tapped circle's dots can turn into a square. */
+const TAP_LEAD_MS = 340;
+const CHAIN_BUDGET_MS = 3600;
 
 function cloneGrid(grid: Cell[][]): Cell[][] {
   return grid.map((row) => row.map((cell) => ({ ...cell })));
@@ -14,6 +29,20 @@ function applyUpdates(grid: Cell[][], updates: CellUpdate[]): Cell[][] {
     next[u.r][u.c] = { owner: u.owner, dots: u.dots };
   }
   return next;
+}
+
+function directionTo(from: { r: number; c: number }, to: CellUpdate): Dir | null {
+  if (to.c === from.c && to.r === from.r - 1) return 'up';
+  if (to.c === from.c && to.r === from.r + 1) return 'down';
+  if (to.r === from.r && to.c === from.c - 1) return 'left';
+  if (to.r === from.r && to.c === from.c + 1) return 'right';
+  return null;
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
 }
 
 export default function Board({
@@ -31,7 +60,8 @@ export default function Board({
 }) {
   const [grid, setGrid] = useState<Cell[][]>(() => cloneGrid(game.grid));
   const [animating, setAnimating] = useState(false);
-  const [booms, setBooms] = useState<Set<string>>(new Set());
+  const [burst, setBurst] = useState<Burst | null>(null);
+  const [reduced] = useState(prefersReducedMotion);
   const lastSeq = useRef(0);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
 
@@ -45,46 +75,75 @@ export default function Board({
       lastSeq.current = moveEvent.seq;
       clearTimers();
       const { move, game: finalGame } = moveEvent;
+
+      // The tap lands at once; its dots rotate into their new layout on their own.
       setGrid((g) => applyUpdates(g, [move.tap]));
+      setBurst(null);
+
       const steps = move.steps;
       if (steps.length === 0) {
-        setAnimating(false);
         setGrid(cloneGrid(finalGame.grid));
+        setAnimating(false);
         return;
       }
       setAnimating(true);
-      const delay = Math.max(80, Math.min(180, Math.floor(3500 / steps.length)));
+
+      const lead = reduced ? 0 : TAP_LEAD_MS;
+      const perStep = reduced
+        ? 60
+        : Math.max(180, Math.min(420, Math.round(CHAIN_BUDGET_MS / steps.length)));
+      // The rest of each step is a pause, so a circle that has just been pushed
+      // to four dots can be seen squaring up before it goes off in turn.
+      const flyMs = Math.round(perStep * 0.72);
+      const color = colorFor(move.playerIndex).main;
+
       steps.forEach((step, i) => {
+        const launchAt = lead + i * perStep;
+        const source = step.updates.find(
+          (u) => u.r === step.exploded.r && u.c === step.exploded.c,
+        );
+        const neighbours = step.updates.filter((u) => u !== source);
+
         timers.current.push(
           setTimeout(() => {
-            setGrid((g) => applyUpdates(g, step.updates));
-            const key = `${step.exploded.r},${step.exploded.c}`;
-            setBooms((b) => new Set(b).add(key));
-            timers.current.push(
-              setTimeout(() => {
-                setBooms((b) => {
-                  const next = new Set(b);
-                  next.delete(key);
-                  return next;
-                });
-              }, 320),
-            );
-          }, 140 + delay * (i + 1)),
+            if (source) setGrid((g) => applyUpdates(g, [source]));
+            setBurst({
+              r: step.exploded.r,
+              c: step.exploded.c,
+              color,
+              flyMs,
+              dirs: neighbours
+                .map((n) => directionTo(step.exploded, n))
+                .filter((d): d is Dir => d !== null),
+            });
+          }, launchAt),
+        );
+
+        timers.current.push(
+          setTimeout(() => {
+            setGrid((g) => applyUpdates(g, neighbours));
+            setBurst(null);
+          }, launchAt + flyMs),
         );
       });
+
       timers.current.push(
-        setTimeout(() => {
-          setGrid(cloneGrid(finalGame.grid));
-          setAnimating(false);
-        }, 140 + delay * (steps.length + 1)),
+        setTimeout(
+          () => {
+            setGrid(cloneGrid(finalGame.grid));
+            setBurst(null);
+            setAnimating(false);
+          },
+          lead + steps.length * perStep + 40,
+        ),
       );
     } else if (!moveEvent) {
       clearTimers();
       setGrid(cloneGrid(game.grid));
+      setBurst(null);
       setAnimating(false);
-      setBooms(new Set());
     }
-  }, [moveEvent, game]);
+  }, [moveEvent, game, reduced]);
 
   useEffect(() => clearTimers, []);
 
@@ -105,11 +164,12 @@ export default function Board({
           const ownerStatus = owner != null ? game.players[owner]?.status : null;
           const circleColor =
             owner == null ? null : ownerStatus === 'abandoned' ? GREY.main : colorFor(owner).main;
+          const bursting = burst?.r === r && burst?.c === c;
           const key = `${r},${c}`;
           return (
             <button
               key={key}
-              className={`cell${clickable ? ' clickable' : ''}${booms.has(key) ? ' boom' : ''}`}
+              className={`cell${clickable ? ' clickable' : ''}${bursting ? ' bursting' : ''}`}
               style={clickable && myTint ? { backgroundColor: myTint } : undefined}
               onClick={() => clickable && onCell(r, c)}
               aria-label={
@@ -119,16 +179,21 @@ export default function Board({
               }
             >
               {owner != null && cell.dots > 0 && circleColor && (
-                <span
-                  className="circle"
-                  key={`${owner}-${cell.dots}`}
-                  style={{ backgroundColor: circleColor }}
-                >
-                  {dotPositions(cell.dots).map(([x, y], i) => (
-                    <span key={i} className="dot" style={{ left: `${x}%`, top: `${y}%` }} />
+                <span className="circle" style={{ backgroundColor: circleColor }}>
+                  {dotPositions(cell.dots).map((dot, i) => (
+                    <span key={i} className="dot" style={{ transform: dotTransform(dot) }} />
                   ))}
                 </span>
               )}
+
+              {bursting &&
+                burst.dirs.map((dir) => (
+                  <span
+                    key={dir}
+                    className={`projectile ${dir}`}
+                    style={{ backgroundColor: burst.color, animationDuration: `${burst.flyMs}ms` }}
+                  />
+                ))}
             </button>
           );
         }),

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { colorFor } from '../colors';
-import { dotPositions } from '../dots';
+import { dotPositions, dotTransform } from '../dots';
 
 export interface MiniCell {
   owner: number | null;
@@ -53,13 +53,9 @@ export default function MiniBoard({
         row.map((c, i) => (
           <div key={`${r}-${i}`} className="mini-cell">
             {c.owner !== null && c.dots > 0 && (
-              <span
-                className="mini-circle"
-                key={`${c.owner}-${c.dots}`}
-                style={{ backgroundColor: colorFor(c.owner).main }}
-              >
-                {dotPositions(c.dots).map(([x, y], d) => (
-                  <span key={d} className="mini-dot" style={{ left: `${x}%`, top: `${y}%` }} />
+              <span className="mini-circle" style={{ backgroundColor: colorFor(c.owner).main }}>
+                {dotPositions(c.dots).map((dot, d) => (
+                  <span key={d} className="mini-dot" style={{ transform: dotTransform(dot) }} />
                 ))}
               </span>
             )}
