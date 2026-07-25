@@ -300,6 +300,174 @@ textarea {
   text-align: center;
 }
 
+.how-to-play-btn {
+  margin-top: 16px;
+  padding: 9px 18px;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 0.88rem;
+  color: #6d6b61;
+  background: rgba(255, 255, 255, 0.55);
+  transition: background 0.15s ease, transform 0.08s ease;
+}
+
+.how-to-play-btn span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: #9d9b92;
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 900;
+  vertical-align: -3px;
+}
+
+.how-to-play-btn:hover {
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.how-to-play-btn:active {
+  transform: scale(0.97);
+}
+
+/* ---------- how to play modal ---------- */
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(58, 58, 52, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 60;
+  animation: fade 0.2s ease;
+}
+
+.modal {
+  background: #fff;
+  border-radius: 22px;
+  width: min(520px, 100%);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28);
+}
+
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.modal-head h2 {
+  font-size: 1.3rem;
+}
+
+.modal-close {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: #f0ede0;
+  font-size: 1.3rem;
+  line-height: 1;
+  color: #6d6b61;
+}
+
+.modal-close:hover {
+  background: #e4e0cf;
+}
+
+.modal-body {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-right: 4px;
+}
+
+.rule {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.rule-text h3 {
+  font-size: 1rem;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.rule-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 21px;
+  height: 21px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #3a3a34;
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 900;
+}
+
+.rule-text p {
+  font-size: 0.88rem;
+  color: #6d6b61;
+  line-height: 1.45;
+}
+
+.modal-note {
+  font-size: 0.8rem;
+  color: #8a887e;
+  line-height: 1.5;
+  background: #f8f6ec;
+  border-radius: 14px;
+  padding: 12px 14px;
+}
+
+.mini-board {
+  display: grid;
+  gap: 3px;
+  width: 108px;
+  flex-shrink: 0;
+}
+
+.mini-cell {
+  aspect-ratio: 1;
+  background: #f0ede0;
+  border-radius: 20%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mini-circle {
+  position: relative;
+  width: 82%;
+  height: 82%;
+  border-radius: 50%;
+  animation: pop 0.25s ease;
+}
+
+.mini-dot {
+  position: absolute;
+  width: 22%;
+  height: 22%;
+  background: #fff;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+
 /* ---------- lobby ---------- */
 
 .lobby h2 {
@@ -687,5 +855,17 @@ textarea {
 
   .chip-name {
     max-width: 80px;
+  }
+
+  .rule {
+    gap: 12px;
+  }
+
+  .mini-board {
+    width: 84px;
+  }
+
+  .modal {
+    padding: 18px;
   }
 }

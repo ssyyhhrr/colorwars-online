@@ -1,0 +1,184 @@
+import { useEffect, useRef } from 'react';
+import MiniBoard, { cell, e, type MiniFrame } from './MiniBoard';
+
+// Player 0 is coral, player 1 is sky — matching the seat colours in colors.ts.
+const YOU = 0;
+const RIVAL = 1;
+
+// Frames live at module scope so their identity stays stable across renders,
+// which keeps MiniBoard's interval from restarting on every paint.
+
+const PLACE: MiniFrame[] = [
+  [
+    [e, e, e],
+    [e, e, e],
+    [e, e, e],
+  ],
+  [
+    [e, e, e],
+    [e, cell(YOU, 3), e],
+    [e, e, e],
+  ],
+];
+
+const ADD_DOT: MiniFrame[] = [
+  [
+    [e, e, e],
+    [e, cell(YOU, 3), e],
+    [e, e, e],
+  ],
+  [
+    [e, e, e],
+    [e, cell(YOU, 4), e],
+    [e, e, e],
+  ],
+];
+
+const EXPLODE: MiniFrame[] = [
+  [
+    [e, e, e],
+    [e, cell(YOU, 4), e],
+    [e, e, e],
+  ],
+  [
+    [e, cell(YOU, 1), e],
+    [cell(YOU, 1), e, cell(YOU, 1)],
+    [e, cell(YOU, 1), e],
+  ],
+];
+
+const CHAIN: MiniFrame[] = [
+  [
+    [e, e, e],
+    [e, cell(YOU, 4), cell(RIVAL, 3)],
+    [e, e, e],
+  ],
+  // The blast captures the rival circle, which tips it to 4 dots.
+  [
+    [e, cell(YOU, 1), e],
+    [cell(YOU, 1), e, cell(YOU, 4)],
+    [e, cell(YOU, 1), e],
+  ],
+  // So it explodes in turn, and the reaction carries on.
+  [
+    [e, cell(YOU, 1), cell(YOU, 1)],
+    [cell(YOU, 1), cell(YOU, 1), e],
+    [e, cell(YOU, 1), cell(YOU, 1)],
+  ],
+];
+
+const WIN: MiniFrame[] = [
+  [
+    [cell(YOU, 1), e, cell(RIVAL, 2)],
+    [e, cell(YOU, 2), cell(RIVAL, 1)],
+    [cell(YOU, 1), e, e],
+  ],
+  [
+    [cell(YOU, 1), e, cell(YOU, 1)],
+    [e, cell(YOU, 3), cell(YOU, 2)],
+    [cell(YOU, 1), e, e],
+  ],
+];
+
+interface Step {
+  title: string;
+  body: string;
+  frames: MiniFrame[];
+  label: string;
+}
+
+const STEPS: Step[] = [
+  {
+    title: 'Claim your square',
+    body: 'On your first turn, tap any empty square. You get a circle with three dots in your colour.',
+    frames: PLACE,
+    label: 'An empty board, then a three-dot circle appearing on it',
+  },
+  {
+    title: 'Add a dot',
+    body: 'After that, every turn you tap one of your own circles to add a dot to it. You can never tap someone else’s.',
+    frames: ADD_DOT,
+    label: 'A three-dot circle gaining a fourth dot',
+  },
+  {
+    title: 'Four dots explode',
+    body: 'A circle that reaches four dots bursts, throwing one dot into each square above, below, left and right.',
+    frames: EXPLODE,
+    label: 'A four-dot circle bursting into its four neighbours',
+  },
+  {
+    title: 'Blasts capture — and chain',
+    body: 'Any circle hit by a blast turns your colour and gains a dot. If that pushes it to four, it explodes too, and the reaction keeps going.',
+    frames: CHAIN,
+    label: 'An explosion capturing a rival circle, which then explodes in turn',
+  },
+  {
+    title: 'Last one standing wins',
+    body: 'Lose every circle and you’re out. Take the whole board and you win.',
+    frames: WIN,
+    label: 'A board with two colours becoming a single colour',
+  },
+];
+
+export default function HowToPlay({ onClose }: { onClose: () => void }) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    closeRef.current?.focus();
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [onClose]);
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="how-to-play-title"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="modal-head">
+          <h2 id="how-to-play-title">How to play</h2>
+          <button ref={closeRef} className="modal-close" onClick={onClose} aria-label="Close">
+            ×
+          </button>
+        </div>
+
+        <div className="modal-body">
+          {STEPS.map((step, i) => (
+            <section key={step.title} className="rule">
+              <MiniBoard frames={step.frames} label={step.label} />
+              <div className="rule-text">
+                <h3>
+                  <span className="rule-num">{i + 1}</span>
+                  {step.title}
+                </h3>
+                <p>{step.body}</p>
+              </div>
+            </section>
+          ))}
+
+          <p className="modal-note">
+            Boards scale with the group: 5×5 for 2 players, 7×7 for 3–4, 9×9 for 5–6 and 11×11 for
+            7–8. You get 30 seconds a turn, and if someone drops out the game pauses for a minute
+            while they reconnect — if they don’t come back their circles turn grey, and anyone can
+            capture them.
+          </p>
+        </div>
+
+        <button className="btn primary" onClick={onClose}>
+          Got it
+        </button>
+      </div>
+    </div>
+  );
+}

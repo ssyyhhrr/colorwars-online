@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Cell, CellUpdate, GameState } from '../../../shared/types';
 import type { MoveEvent } from '../App';
 import { GREY, colorFor } from '../colors';
+import { dotPositions } from '../dots';
 
 function cloneGrid(grid: Cell[][]): Cell[][] {
   return grid.map((row) => row.map((cell) => ({ ...cell })));
@@ -13,40 +14,6 @@ function applyUpdates(grid: Cell[][], updates: CellUpdate[]): Cell[][] {
     next[u.r][u.c] = { owner: u.owner, dots: u.dots };
   }
   return next;
-}
-
-function dotPositions(dots: number): [number, number][] {
-  switch (dots) {
-    case 1:
-      return [[50, 50]];
-    case 2:
-      return [
-        [31, 50],
-        [69, 50],
-      ];
-    case 3:
-      return [
-        [50, 29],
-        [31, 67],
-        [69, 67],
-      ];
-    case 4:
-      return [
-        [31, 31],
-        [69, 31],
-        [31, 69],
-        [69, 69],
-      ];
-    default:
-      // 5+ only appears transiently mid-chain
-      return [
-        [31, 31],
-        [69, 31],
-        [31, 69],
-        [69, 69],
-        [50, 50],
-      ];
-  }
 }
 
 export default function Board({

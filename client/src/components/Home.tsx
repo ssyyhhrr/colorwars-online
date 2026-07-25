@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import HowToPlay from './HowToPlay';
 
 const NAME_KEY = 'colorwars-name';
 
@@ -11,6 +12,7 @@ export default function Home({
 }) {
   const [name, setName] = useState(() => localStorage.getItem(NAME_KEY) ?? '');
   const [code, setCode] = useState('');
+  const [showRules, setShowRules] = useState(false);
 
   const remember = () => {
     localStorage.setItem(NAME_KEY, name.trim());
@@ -82,6 +84,12 @@ export default function Home({
           </button>
         </div>
       </div>
+
+      <button className="how-to-play-btn" onClick={() => setShowRules(true)}>
+        <span aria-hidden="true">?</span> How to play
+      </button>
+
+      {showRules && <HowToPlay onClose={() => setShowRules(false)} />}
     </div>
   );
 }
