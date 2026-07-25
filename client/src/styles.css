@@ -187,16 +187,23 @@ button {
    by its own text, so the two panels are as wide as their word needs rather
    than splitting the box evenly. Padding is uniform, so each word sits the same
    distance from the seam as it does from its outer edge. */
+/* Top padding is lighter than the bottom to optically centre the letters: the
+   words have no descenders, so the line box's reserved descent space would
+   otherwise push the visible text 4px low. */
 .title-word {
-  padding: 16px 28px;
+  padding: 14px 28px 18px;
 }
 
+/* The halves blend across a soft seam instead of meeting on a hard line. The
+   fade is kept narrow enough to sit entirely within the gap between the two
+   words, so each word still reads against its own solid colour. #b59bac is the
+   oklab midpoint of coral and sky — the sRGB midpoint goes muddy. */
 .title-word-color {
-  background: #f2756a;
+  background: linear-gradient(90deg, #f2756a, #f2756a calc(100% - 26px), #b59bac);
 }
 
 .title-word-wars {
-  background: #4fb3e8;
+  background: linear-gradient(90deg, #b59bac, #4fb3e8 26px, #4fb3e8);
 }
 
 .title-online {
@@ -637,7 +644,7 @@ button {
   }
 
   .title-word {
-    padding: 13px 22px;
+    padding: 11.5px 22px 14.5px;
   }
 
   .title-online {
