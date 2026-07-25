@@ -17,7 +17,7 @@ export default function Home({
   };
 
   return (
-    <div className="card home">
+    <div className="home-screen">
       <h1 className="title">
         <span className="title-box">
           <span className="title-word title-word-color">Color</span>
@@ -25,56 +25,59 @@ export default function Home({
         </span>
         <span className="title-online">online</span>
       </h1>
-      <p className="subtitle">
-        Fill your circles, set off chain reactions, and take over the whole board. 2–8 players.
-      </p>
 
-      <label className="field">
-        <span>Your name</span>
-        <input
-          value={name}
-          maxLength={16}
-          placeholder="e.g. Sam"
-          onChange={(e) => setName(e.target.value)}
-        />
-      </label>
+      <div className="card home">
+        <p className="subtitle">
+          Fill your circles, set off chain reactions, and take over the whole board. 2–8 players.
+        </p>
 
-      <button
-        className="btn primary"
-        onClick={() => {
-          remember();
-          onCreate(name.trim());
-        }}
-      >
-        Create a room
-      </button>
+        <label className="field">
+          <span>Your name</span>
+          <input
+            value={name}
+            maxLength={16}
+            placeholder="e.g. Sam"
+            onChange={(e) => setName(e.target.value)}
+          />
+        </label>
 
-      <div className="divider">or join a friend</div>
-
-      <div className="join-row">
-        <input
-          className="code-input"
-          value={code}
-          maxLength={4}
-          placeholder="CODE"
-          onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && code.length === 4) {
-              remember();
-              onJoin(code, name.trim());
-            }
-          }}
-        />
         <button
-          className="btn"
-          disabled={code.length !== 4}
+          className="btn primary"
           onClick={() => {
             remember();
-            onJoin(code, name.trim());
+            onCreate(name.trim());
           }}
         >
-          Join
+          Create a room
         </button>
+
+        <div className="divider">or join a friend</div>
+
+        <div className="join-row">
+          <input
+            className="code-input"
+            value={code}
+            maxLength={4}
+            placeholder="CODE"
+            onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && code.length === 4) {
+                remember();
+                onJoin(code, name.trim());
+              }
+            }}
+          />
+          <button
+            className="btn"
+            disabled={code.length !== 4}
+            onClick={() => {
+              remember();
+              onJoin(code, name.trim());
+            }}
+          >
+            Join
+          </button>
+        </div>
       </div>
     </div>
   );
