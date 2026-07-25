@@ -194,16 +194,17 @@ button {
   padding: 14px 28px 18px;
 }
 
-/* The halves blend across a soft seam instead of meeting on a hard line. The
-   fade is kept narrow enough to sit entirely within the gap between the two
-   words, so each word still reads against its own solid colour. #b59bac is the
+/* The halves blend across a wide soft seam that carries on behind the words,
+   leaving each end of the logo on its solid colour. The stops are percentages
+   of each half, so the fade scales with the text instead of needing a separate
+   mobile size, and the two meet at the seam by construction. #b59bac is the
    oklab midpoint of coral and sky — the sRGB midpoint goes muddy. */
 .title-word-color {
-  background: linear-gradient(90deg, #f2756a, #f2756a calc(100% - 26px), #b59bac);
+  background: linear-gradient(90deg, #f2756a, #f2756a 40%, #b59bac);
 }
 
 .title-word-wars {
-  background: linear-gradient(90deg, #b59bac, #4fb3e8 26px, #4fb3e8);
+  background: linear-gradient(90deg, #b59bac, #4fb3e8 60%, #4fb3e8);
 }
 
 .title-online {
