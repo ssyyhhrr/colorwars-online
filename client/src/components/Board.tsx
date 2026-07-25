@@ -190,14 +190,30 @@ export default function Board({
                 </span>
               )}
 
-              {bursting &&
-                burst.dirs.map((dir) => (
+              {bursting && (
+                <>
+                  {/* What is left of the circle that went off. */}
                   <span
-                    key={dir}
-                    className={`projectile ${dir}`}
-                    style={{ backgroundColor: burst.color, animationDuration: `${burst.flyMs}ms` }}
+                    className="burst-flash"
+                    style={{
+                      backgroundColor: burst.color,
+                      animationDuration: `${Math.round(burst.flyMs * 0.65)}ms`,
+                    }}
                   />
-                ))}
+                  {burst.dirs.map((dir) => (
+                    <span
+                      key={dir}
+                      className={`projectile ${dir}`}
+                      style={{
+                        backgroundColor: burst.color,
+                        animationDuration: `${burst.flyMs}ms`,
+                      }}
+                    >
+                      <span className="projectile-dot" />
+                    </span>
+                  ))}
+                </>
+              )}
             </button>
           );
         }),
