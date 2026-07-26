@@ -1,18 +1,30 @@
 import { useEffect, useState } from 'react';
-import { colorFor } from '../colors';
+import { colorFor } from '../../../shared/colors';
 import { dotPositions, dotStyle } from '../dots';
 
 export interface MiniCell {
-  owner: number | null;
+  /**
+   * Index into PLAYER_COLORS, or null for an empty square. These illustrations
+   * have no players behind them — just a colour and its rival.
+   */
+  color: number | null;
   dots: number;
+  /** Ringed as a move lined up for later, the way the real board marks one. */
+  premove?: boolean;
 }
 
 /** One frame is a small grid; the board loops through them to animate a rule. */
 export type MiniFrame = MiniCell[][];
 
 /** Shorthands so the frame tables below stay readable. */
-export const e: MiniCell = { owner: null, dots: 0 };
-export const cell = (owner: number, dots: number): MiniCell => ({ owner, dots });
+export const e: MiniCell = { color: null, dots: 0 };
+export const cell = (color: number, dots: number): MiniCell => ({ color, dots });
+/** The same circle, with a move lined up on it. */
+export const lined = (color: number, dots: number): MiniCell => ({
+  color,
+  dots,
+  premove: true,
+});
 
 function prefersReducedMotion(): boolean {
   return (
@@ -52,8 +64,8 @@ export default function MiniBoard({
       {grid.map((row, r) =>
         row.map((c, i) => (
           <div key={`${r}-${i}`} className="mini-cell">
-            {c.owner !== null && c.dots > 0 && (
-              <span className="mini-circle" style={{ backgroundColor: colorFor(c.owner).main }}>
+            {c.color !== null && c.dots > 0 && (
+              <span className="mini-circle" style={{ backgroundColor: colorFor(c.color).main }}>
                 {dotPositions(c.dots).map((dot, d, all) => (
                   <span
                     key={d}
@@ -62,6 +74,15 @@ export default function MiniBoard({
                   />
                 ))}
               </span>
+            )}
+
+            {/* After the circle, as on the real board: at this size the ring
+                comes down onto the rim, and reads as an outline around it. */}
+            {c.premove && c.color !== null && (
+              <span
+                className="mini-premove"
+                style={{ '--pre': colorFor(c.color).main } as React.CSSProperties}
+              />
             )}
           </div>
         )),

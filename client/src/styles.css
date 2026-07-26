@@ -35,6 +35,12 @@ textarea {
 }
 
 .app {
+  /* One definition of how wide the board is. It lives up here because the row
+     above the board is a sibling of the board's own column, and has to line up
+     with its edges. The last term is this element's own padding: without it the
+     value can exceed the space available, and the board — a flex item — quietly
+     shrinks to fit while the row above, sized on the cross axis, does not. */
+  --board: min(94vw, 58vh, 620px, calc(100vw - 32px));
   min-height: 100%;
   display: flex;
   flex-direction: column;
@@ -91,10 +97,12 @@ textarea {
   color: #fff;
 }
 
+/* Secondary, but still unmistakably a button. The ring is an inset shadow
+   rather than a border so it doesn't sit taller than the primary above it. */
 .btn.subtle {
-  background: transparent;
-  color: #8a887e;
-  font-weight: 600;
+  background: #f1efe4;
+  color: #6d6b61;
+  box-shadow: inset 0 0 0 2px rgba(80, 78, 66, 0.16);
 }
 
 .btn.tiny {
@@ -113,12 +121,24 @@ textarea {
   top: 0;
   left: 0;
   right: 0;
+  /* A stated height rather than one that falls out of the text, so the page
+     below can be pushed down by exactly this much. */
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: #f2756a;
   color: #fff;
   text-align: center;
-  padding: 8px;
+  padding: 0 8px;
   font-weight: 700;
   z-index: 50;
+}
+
+/* The banner is fixed, so it would otherwise cover the room code sitting at
+   the top of the page. Make room for it instead. */
+.app.banner-shown {
+  padding-top: 52px;
 }
 
 .toast {
@@ -157,6 +177,35 @@ textarea {
 .footer a {
   color: inherit;
   font-weight: 700;
+}
+
+/* Sits straight under the first footer, so it drops the top padding that would
+   otherwise open a gap between the two lines. */
+.created-by {
+  padding-top: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.icon-link {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* Sized in em so the mark tracks the footer text, and shown as a block so it
+   sits on the text's middle rather than its baseline, which would leave it
+   hanging low by the font's descender. */
+.icon-link svg {
+  display: block;
+  width: 1.15em;
+  height: 1.15em;
+}
+
+.icon-link:hover {
+  color: #3a3a34;
 }
 
 /* ---------- home ---------- */
@@ -451,12 +500,31 @@ textarea {
 }
 
 .mini-cell {
+  position: relative;
   aspect-ratio: 1;
   background: #f0ede0;
   border-radius: 20%;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+/* The board's dashed ring, at the size these illustrations work at. Stated
+   outright rather than scaled off the board: these are always three squares
+   across, and there is no --size here to scale from. Nor does it breathe — the
+   frames are already changing under it, and the point here is only to show what
+   the mark looks like.
+
+   Right on the square's edge, where the real one is set in to leave room for the
+   last-move ring. There is no last-move ring here, and at this size setting it
+   in puts the dashes onto the circle's rim, which reads as teeth rather than as
+   an outline. */
+.mini-premove {
+  position: absolute;
+  inset: 0;
+  border: 2px dashed var(--pre);
+  border-radius: inherit;
+  pointer-events: none;
 }
 
 .mini-circle {
@@ -494,6 +562,9 @@ textarea {
   font-size: 2.4rem;
   font-weight: 900;
   letter-spacing: 0.35em;
+  /* Letter-spacing is added after the last character too, so centred text
+     lands half a space left of true centre. Indent by one space to cancel it. */
+  text-indent: 0.35em;
   text-align: center;
   background: #f6f3e4;
   border-radius: 18px;
@@ -509,6 +580,9 @@ textarea {
   font-size: 0.65rem;
   font-weight: 600;
   letter-spacing: 0.1em;
+  /* Same correction, and it must be stated: text-indent inherits, so without
+     this the parent's 0.35em would push the hint off-centre instead. */
+  text-indent: 0.1em;
   color: #a09e92;
   text-transform: uppercase;
 }
@@ -527,6 +601,21 @@ textarea {
   background: #f6f3e4;
   border-radius: 14px;
   padding: 10px 14px;
+}
+
+/* The host's seat while their connection is away. Faded rather than removed:
+   the room is being kept for them, and the row dropping out and back for every
+   page refresh would be worse than a moment of grey. */
+.player-row.away .swatch,
+.player-row.away .player-name {
+  opacity: 0.45;
+}
+
+.away-note {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #8a887e;
+  white-space: nowrap;
 }
 
 .swatch {
@@ -561,12 +650,165 @@ textarea {
   letter-spacing: 0.05em;
 }
 
-.grid-hint,
 .waiting {
   text-align: center;
   color: #6d6b61;
   font-size: 0.9rem;
   font-weight: 600;
+}
+
+/* ---------- colour picker ---------- */
+
+.color-pick {
+  display: flex;
+  flex-direction: column;
+  /* Enough that the ring on the selected swatch clears the label above it. */
+  gap: 12px;
+}
+
+.pick-label {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #6d6b61;
+}
+
+/* One row spanning the card, ends flush with everything else on the page. It
+   never wraps: the swatches give up width instead, so a narrow phone gets
+   smaller circles rather than a stray one on a line of its own. */
+.swatch-row {
+  display: flex;
+  justify-content: space-between;
+  /* A floor on the space between circles, not the usual spacing — that comes
+     from space-between. The ring on the selected swatch reaches 5px past its
+     box, and a neighbour any closer would be painted over the top of it. */
+  gap: 10px;
+}
+
+.swatch-pick {
+  flex: 0 1 34px;
+  /* Low enough that even a very narrow phone shrinks the circles rather than
+     pushing the row wider than the card. */
+  min-width: 18px;
+  /* Height follows the width, so shrinking leaves circles rather than ovals. */
+  aspect-ratio: 1;
+  border: none;
+  border-radius: 50%;
+  padding: 0;
+  cursor: pointer;
+  /* Drawn as a ring rather than a border so picking one does not shift the
+     others along the row. */
+  box-shadow: 0 0 0 0 rgba(60, 60, 40, 0);
+  transition:
+    transform 140ms ease,
+    box-shadow 140ms ease,
+    opacity 140ms ease;
+}
+
+/* Not the one already yours: growing under its own ring carries the ring out
+   with it, and there is nothing to invite anyway. */
+.swatch-pick:hover:not(:disabled):not(.mine) {
+  transform: scale(1.1);
+}
+
+/* Not scaled up as well: the ring is mark enough on its own, and enlarging the
+   circle under it pushed the whole thing into the label above and the swatches
+   either side. Kept inside 5px so it clears all three. */
+.swatch-pick.mine {
+  box-shadow:
+    0 0 0 2px #fffdf5,
+    0 0 0 5px currentColor;
+  color: #4a483f;
+}
+
+/* Someone else has it. Still shown, still named by its label — just not yours
+   to take. */
+.swatch-pick:disabled {
+  cursor: not-allowed;
+  opacity: 0.3;
+  transform: scale(0.85);
+}
+
+.swatch-pick:focus-visible {
+  outline: 3px solid #4a483f;
+  outline-offset: 3px;
+}
+
+/* ---------- time control ---------- */
+
+.time-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Two even rows of three rather than a wrapping row, which left the sixth
+   option stretched across a line of its own. Equal columns also make the picked
+   one easy to find: the only thing that varies between them is the marking. */
+.time-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+}
+
+.time-opt {
+  min-width: 0;
+  background: #f6f3e4;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  padding: 7px 12px;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: #6d6b61;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.time-opt:hover:not(.picked) {
+  background: #efebd8;
+}
+
+.time-opt.picked {
+  background: #fff;
+  border-color: #4a483f;
+  color: #4a483f;
+}
+
+.time-opt:focus-visible {
+  outline: 3px solid #4a483f;
+  outline-offset: 2px;
+}
+
+/* What everyone but the host sees: the setting, stated, with nothing to press. */
+.time-set {
+  font-weight: 800;
+  color: #4a483f;
+}
+
+/* Very narrow phones. A 5px ring would both crowd circles this small and claim
+   more space between them than the card has to give, so it and the gap it needs
+   come down together — which leaves the circles bigger than squeezing them
+   under a full-size ring would have. */
+@media (max-width: 340px) {
+  .swatch-row {
+    gap: 7px;
+  }
+
+  .swatch-pick.mine {
+    box-shadow:
+      0 0 0 1px #fffdf5,
+      0 0 0 3px currentColor;
+  }
+
+  /* The columns are the same three either way; it is the padding that has to
+     give, so "No clock" still fits on one line rather than being cut in half. */
+  .time-opt {
+    padding: 7px 6px;
+  }
 }
 
 /* ---------- game ---------- */
@@ -580,8 +822,15 @@ textarea {
   gap: 12px;
 }
 
+/* Sits at the very top of the page rather than above the board, and is spaced
+   to mirror the footer at the bottom: the page's own padding is shared, so
+   this only needs to match the padding the footer adds beneath itself. */
 .game-top {
-  width: 100%;
+  width: var(--board);
+  /* A scrollbar makes 100vw wider than the page really is, so cap it here too
+     rather than let the row hang off the side. */
+  max-width: 100%;
+  padding-top: 6px;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -594,6 +843,29 @@ textarea {
   padding: 6px 14px;
   border-radius: 999px;
   font-size: 0.85rem;
+}
+
+/* The controls at the far end of that row, kept together so the room tag still
+   has the whole of the other side to itself. */
+.top-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* A tiny button carrying a mark rather than a word, so its padding is squared
+   up instead of the wide-and-short shape .btn.tiny cuts for text. Qualified by
+   .btn, and set after it, or that padding would win on specificity. */
+.btn.icon-btn {
+  padding: 5px 9px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.btn.icon-btn svg {
+  display: block;
+  width: 1.15rem;
+  height: 1.15rem;
 }
 
 .chips {
@@ -638,6 +910,12 @@ textarea {
   opacity: 0.6;
 }
 
+/* Disconnected but not yet out of the game — the same grey, since from the
+   table's point of view they are equally absent. */
+.chip.away {
+  opacity: 0.6;
+}
+
 .chip-name {
   font-weight: 700;
   max-width: 120px;
@@ -652,6 +930,34 @@ textarea {
   border-radius: 999px;
   padding: 1px 8px;
   font-size: 0.8rem;
+}
+
+/* Tabular figures, so a clock counting down does not jitter the chip wider and
+   narrower on every tick — and a floor on the width, so crossing from "0:10"
+   into tenths does not resize it either. */
+.chip-clock {
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.8rem;
+  min-width: 40px;
+  text-align: center;
+  color: #6d6b61;
+}
+
+/* Whose clock is actually running. The chip itself is already marked as the one
+   on turn; this says the time is moving, not just that it is their go. */
+.chip-clock.running {
+  color: #4a483f;
+}
+
+.chip-clock.low {
+  color: #d1483c;
+}
+
+/* Only while it is ticking down. A stopped clock sitting under ten seconds is a
+   fact about the game, not something happening right now. */
+.chip-clock.low.running {
+  animation: pulse 1s infinite;
 }
 
 .turn-banner {
@@ -671,14 +977,18 @@ textarea {
   box-shadow: 0 4px 14px rgba(60, 60, 40, 0.18);
 }
 
+/* Wide enough for the longest value it ever shows, so dropping from two digits
+   to one leaves the badge exactly the same size. Tabular figures keep the
+   digits themselves from changing width as they tick. */
 .timer {
   font-weight: 900;
   font-variant-numeric: tabular-nums;
   background: #f0ede0;
   border-radius: 999px;
   padding: 2px 10px;
-  min-width: 44px;
+  min-width: 54px;
   text-align: center;
+  flex: none;
 }
 
 .timer.low {
@@ -703,9 +1013,16 @@ textarea {
 .board {
   /* Shared with the projectile keyframes, which travel one cell plus one gap. */
   --gap: max(3px, min(6px, calc(40px / var(--size))));
+  /* The last-move ring. Scaled off the board like the gap is: thick enough to
+     catch the eye on an eleven-wide board, not a hoop on a five-wide one. */
+  --ring: max(2px, min(4px, calc(34px / var(--size))));
+  /* The premove ring, set just inside the last-move one so a square can carry
+     both at once. Finer, because it is a dashed line rather than a solid band —
+     and a dash pattern as heavy as the ring turns to mush on a small square. */
+  --pre-ring: max(2px, min(3px, calc(26px / var(--size))));
   display: grid;
   gap: var(--gap);
-  width: min(94vw, 58vh, 620px);
+  width: var(--board, min(94vw, 58vh, 620px));
 }
 
 .cell {
@@ -721,11 +1038,15 @@ textarea {
   cursor: default;
 }
 
-.cell.clickable {
+/* Squares worth a tap: one to play now, one to line up for later. They never
+   overlap — a square is only premovable when it cannot be played. */
+.cell.clickable,
+.cell.premovable {
   cursor: pointer;
 }
 
-.cell.clickable:hover {
+.cell.clickable:hover,
+.cell.premovable:hover {
   filter: brightness(0.96);
 }
 
@@ -734,14 +1055,113 @@ textarea {
   z-index: 5;
 }
 
+/*
+ * Where the last move was played, in the colour of whoever played it. A ring
+ * around the square rather than a wash over it: the square is very likely
+ * already tinted for whoever is on turn now, and the circle standing on it may
+ * belong to someone else again. Drawn before the circle, so it sits behind.
+ */
+.last-move {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 var(--ring) var(--last);
+  pointer-events: none;
+  /* Lands on the square rather than blinking into existence. Kept under full
+     size throughout — anything bigger would be painted over by the neighbouring
+     squares, which come later in the grid. */
+  animation: last-move-in 0.26s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+@keyframes last-move-in {
+  from {
+    opacity: 0;
+    scale: 0.55;
+  }
+  60% {
+    opacity: 1;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+/* A beat of colour inside the ring as the move arrives, so a move played while
+   you were looking elsewhere still catches the eye. Only for a move watched
+   arriving; the ring is what is left to go back to afterwards. */
+.last-flash {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--last);
+  opacity: 0;
+  animation: last-flash 0.75s ease-out;
+}
+
+@keyframes last-flash {
+  from {
+    opacity: 0.3;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/*
+ * A move lined up for a turn that has not come round yet. Dashed, and in the
+ * player's own colour, so it reads as a plan — where the solid ring beside it
+ * means something that has already happened. Set inside that ring rather than
+ * over the top of it, since one square can carry both: a player can line up the
+ * very circle they have just played.
+ */
+.premove {
+  position: absolute;
+  inset: var(--ring);
+  border: var(--pre-ring) dashed var(--pre);
+  border-radius: inherit;
+  pointer-events: none;
+  animation:
+    premove-in 0.2s cubic-bezier(0.2, 0.8, 0.3, 1),
+    premove-wait 1.5s ease-in-out 0.2s infinite;
+}
+
+/* Only a `from`, so it settles at the element's own size and opacity and hands
+   straight over to the waiting pulse. */
+@keyframes premove-in {
+  from {
+    opacity: 0;
+    scale: 0.7;
+  }
+}
+
+/* Breathing, so it plainly is still waiting on something rather than being one
+   more mark left standing on the board. */
+@keyframes premove-wait {
+  50% {
+    opacity: 0.4;
+  }
+}
+
 .circle {
   position: relative;
   width: 80%;
   height: 80%;
   border-radius: 50%;
   display: block;
-  animation: pop 0.22s ease;
+  animation: circle-enter 0.24s cubic-bezier(0.34, 1.5, 0.64, 1);
   transition: background-color 0.2s ease;
+}
+
+/* Like dot-enter, only a `from` is given, so a circle that arrives already at
+   full size animates from 1 to 1 and is simply invisible. That matters more
+   than it sounds: suppressing this with `animation: none` on a class would
+   restart the animation the moment the class came off, popping the circle
+   later instead of never. A custom property can be changed freely. */
+@keyframes circle-enter {
+  from {
+    scale: var(--enter-circle, 0.55);
+  }
 }
 
 @keyframes pop {
@@ -769,7 +1189,9 @@ textarea {
   background: #fff;
   border-radius: 50%;
   scale: 1;
-  transition: transform 0.32s cubic-bezier(0.34, 1.06, 0.64, 1);
+  /* The board shortens this when a long chain is played faster, so the dots
+     always finish squaring up before the circle bursts. */
+  transition: transform var(--dot-move, 0.32s) cubic-bezier(0.34, 1.06, 0.64, 1);
   animation: dot-enter 0.28s cubic-bezier(0.3, 0.7, 0.35, 1);
 }
 
@@ -866,6 +1288,29 @@ textarea {
   animation: fade 0.25s ease;
 }
 
+/* The finished board is the result — the last blast, who ended up where — so
+   it is left in plain view rather than dimmed. The pause overlay keeps its
+   shade, where the point is that play has stopped and there is nothing to
+   read yet. */
+.overlay.clear {
+  background: none;
+}
+
+/*
+ * The end of a game covers the whole window, not just the board, so the room
+ * code, the player chips and the footer links are all out of reach and the
+ * only thing left to click is a choice on the card. Sits above the connection
+ * banner, which is otherwise the topmost thing on the page.
+ */
+.overlay.page {
+  position: fixed;
+  inset: 0;
+  background: rgba(58, 58, 52, 0.45);
+  border-radius: 0;
+  padding: 16px;
+  z-index: 60;
+}
+
 @keyframes fade {
   from {
     opacity: 0;
@@ -904,16 +1349,89 @@ textarea {
   font-size: 0.95rem;
 }
 
-.overlay-note {
-  font-size: 0.8rem;
+/* The wording and the count are laid out as two items with even space around
+   them, rather than the badge trailing the sentence — where every second it
+   lost a digit it would drag the words along with it. */
+.pause-wait {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-evenly;
+  gap: 10px;
+}
+
+/* ---------- the draw for who goes first ---------- */
+
+.reveal-card {
+  width: min(300px, 82%);
+  gap: 12px;
+}
+
+.reveal-label {
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   color: #8a887e;
 }
 
-.winner-swatch {
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
-  animation: pop 0.4s ease;
+.wheel-wrap {
+  width: min(238px, 64vw);
+}
+
+.wheel {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+/* fill-box puts the origin at the middle of the wheel's own bounding box, so
+   it turns about its hub rather than the corner of the viewBox. */
+.wheel-spin {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform var(--spin-ms, 1700ms) cubic-bezier(0.16, 0.72, 0.12, 1);
+}
+
+.wheel-spin.instant {
+  transition: none;
+}
+
+.wheel-rim {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.9);
+  stroke-width: 4;
+}
+
+/* Size comes from the element, since it depends on how many players share the
+   wheel and so how much of the arc each name has. */
+.wheel-name {
+  font-weight: 800;
+  fill: #fff;
+  paint-order: stroke;
+  stroke: rgba(60, 60, 40, 0.28);
+  stroke-width: 2.6px;
+  pointer-events: none;
+}
+
+.wheel-hub {
+  fill: #fff;
+  stroke: rgba(60, 60, 40, 0.16);
+  stroke-width: 3;
+}
+
+.wheel-pointer {
+  fill: #3a3a34;
+}
+
+.reveal-name {
+  font-size: 1.2rem;
+  min-height: 1.4em;
+}
+
+.reveal-name.settled {
+  animation: pop 0.45s cubic-bezier(0.34, 1.5, 0.64, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -921,9 +1439,24 @@ textarea {
   .mini-dot,
   .circle,
   .mini-circle,
-  .projectile {
+  .projectile,
+  .last-move {
     transition-duration: 1ms;
     animation-duration: 1ms;
+  }
+
+  /* The ring stays — it is information, not decoration. Only the flash that
+     draws the eye to it goes, and it goes altogether rather than being run at
+     1ms, which would strobe the square. */
+  .last-flash {
+    display: none;
+  }
+
+  /* Same again: the dashed ring says a move is waiting, so it stays put. What
+     goes is the breathing, which would otherwise run for as long as a turn
+     takes — precisely the sort of thing this setting is asking to be spared. */
+  .premove {
+    animation: none;
   }
 }
 
@@ -953,8 +1486,9 @@ textarea {
     bottom: -11px;
   }
 
-  .board {
-    width: min(96vw, 56vh);
+  /* Redefined on .app rather than .board so the top row narrows with it. */
+  .app {
+    --board: min(96vw, 56vh, calc(100vw - 32px));
   }
 
   .chip-name {

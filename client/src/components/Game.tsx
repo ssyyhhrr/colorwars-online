@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { GREY, colorFor } from '../../../shared/colors';
 import { cellCounts, seatOf } from '../../../shared/game';
-import type { GameState, PauseInfo } from '../../../shared/types';
+import type { ClockState, GameState, LobbyPlayer, PauseInfo } from '../../../shared/types';
 import type { MoveEvent } from '../App';
-import { GREY, colorFor } from '../colors';
+import { RESULT_BEAT_MS, play } from '../sound';
 import Board from './Board';
+import StartReveal from './StartReveal';
 
 function Countdown({ deadline }: { deadline: number }) {
   const [now, setNow] = useState(() => Date.now());
@@ -11,18 +13,115 @@ function Countdown({ deadline }: { deadline: number }) {
     const t = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(t);
   }, []);
+  // The reconnect grace, which is the room waiting rather than a player's own
+  // clock — that one is on their chip.
   const secs = Math.max(0, Math.ceil((deadline - now) / 1000));
   return <span className={`timer${secs <= 10 ? ' low' : ''}`}>{secs}s</span>;
+}
+
+/**
+ * When a clock counts as short of time: it turns red, starts showing tenths,
+ * and — for your own — says so out loud. One number for all three, so what you
+ * hear and what you see are the same moment by construction.
+ */
+const LOW_CLOCK_MS = 10_000;
+
+/** Minutes and seconds, until the last ten — where tenths are what you watch. */
+function formatClock(ms: number): string {
+  if (ms < LOW_CLOCK_MS) return (Math.floor(ms / 100) / 10).toFixed(1);
+  const secs = Math.ceil(ms / 1000);
+  return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+}
+
+/**
+ * One seat's clock. What the server sends is what was left the moment it sent
+ * it, so the seat holding the clock is run down from when that arrived — nothing
+ * here asks the two machines to agree what the time is. Its own component, and
+ * its own ticking, so the board is not redrawn ten times a second underneath it.
+ */
+function ClockReadout({
+  clock,
+  seat,
+  mine,
+  revealing,
+}: {
+  clock: ClockState;
+  seat: number;
+  /** Whether this clock is the one being spent by whoever is watching it. */
+  mine: boolean;
+  /** The draw for who opens is still on screen — which is not ours to give away. */
+  revealing: boolean;
+}) {
+  const left = clock.remaining[seat] ?? 0;
+  const running = clock.running === seat;
+  const [ticked, setTicked] = useState(left);
+
+  useEffect(() => {
+    setTicked(left);
+    if (!running) return;
+    // This effect runs on arrival, so now is when what arrived was true. The
+    // clock may not have started yet, in which case the countdown waits.
+    const startsAt = Date.now() + clock.startsIn;
+    const tick = () => setTicked(Math.max(0, left - Math.max(0, Date.now() - startsAt)));
+    tick();
+    const t = setInterval(tick, 100);
+    return () => clearInterval(t);
+  }, [clock, left, running]);
+
+  // A stopped clock is simply what the server said; only the running one is
+  // being guessed at between updates.
+  const ms = running ? ticked : left;
+  // Held clocks are marked only once the wheel has landed: the seat holding it
+  // is the seat that opens, and the wheel is meant to be the one to say so.
+  const live = running && !revealing;
+
+  /**
+   * Your own clock reaching its last ten seconds, said once. Yours only —
+   * somebody else running short is not something you can do anything about, and
+   * in a four-player room it would go off at three separate moments you had no
+   * part in.
+   *
+   * Once, and not once per turn: below the line is a state rather than an event,
+   * and a room that chirped at you every time the board came back would be
+   * unbearable long before the clock actually ran out. The readout is red and
+   * counting tenths for the whole of the rest of it, which is the reminder. An
+   * increment that buys you back over the line re-arms it, because getting out
+   * and then falling back in really is the same news a second time.
+   *
+   * A ref rather than state: nothing on screen turns on it, and re-rendering ten
+   * times a second is already more than this readout deserves.
+   */
+  const warned = useRef(false);
+  useEffect(() => {
+    if (!mine) return;
+    if (ms > LOW_CLOCK_MS) {
+      warned.current = false;
+      return;
+    }
+    // Only against a clock that is actually being spent. A stopped one sitting
+    // under the line — waiting on somebody else, paused, or a game already over
+    // — is not costing anybody anything. Zero has its own sound.
+    if (!live || ms <= 0 || warned.current) return;
+    warned.current = true;
+    play('hurry');
+  }, [mine, live, ms]);
+
+  return (
+    <span className={`chip-clock${live ? ' running' : ''}${ms <= LOW_CLOCK_MS ? ' low' : ''}`}>
+      {formatClock(ms)}
+    </span>
+  );
 }
 
 export default function Game({
   game,
   moveEvent,
-  roomCode,
   playerId,
   hostId,
+  roomPlayers,
   pauses,
-  turnDeadline,
+  reveal,
+  onRevealDone,
   onMove,
   onKick,
   onPlayAgain,
@@ -30,11 +129,14 @@ export default function Game({
 }: {
   game: GameState;
   moveEvent: MoveEvent | null;
-  roomCode: string;
   playerId: string;
   hostId: string;
+  /** Who is actually connected right now, which the game state does not say. */
+  roomPlayers: LobbyPlayer[];
   pauses: PauseInfo[];
-  turnDeadline: number | null;
+  /** Non-null while the wheel showing who starts is on screen. */
+  reveal: { spin: number } | null;
+  onRevealDone: () => void;
   onMove: (r: number, c: number) => void;
   onKick: (id: string) => void;
   onPlayAgain: () => void;
@@ -45,15 +147,58 @@ export default function Game({
   const isHost = playerId === hostId;
   const paused = pauses.length > 0;
   const ended = game.phase === 'ended';
+  // The board reports the last move it has finished playing out.
+  const [settledSeq, setSettledSeq] = useState(0);
+  // And whether a move is currently lined up for a turn still to come, which is
+  // worth saying in words: a first premove is easily set by accident, and the
+  // way back out of one is not something the board can show on its own.
+  const [premoveSet, setPremoveSet] = useState(false);
+  // A decided game is not announced until the board has got there. The result
+  // arrives with the move that produced it, so without this the winner is named
+  // over the top of a cascade still crossing the screen. An ending that carries
+  // no move — someone leaving — has nothing to wait for.
+  const showResult = ended && (!moveEvent || settledSeq >= moveEvent.seq);
+  const revealing = reveal !== null;
+
+  /**
+   * The result, hung off the overlay rather than off the moment the server
+   * calls it — so a win is not announced over the top of the cascade that won
+   * it — and then given a beat of its own behind that; see RESULT_BEAT_MS.
+   *
+   * Only for somebody with a seat. A watcher has not won and has not lost, and
+   * either sound would be telling them something untrue about a game that was
+   * never theirs; the overlay names the winner, which is all there is to say.
+   */
+  useEffect(() => {
+    if (!showResult || myIndex < 0) return;
+    const t = setTimeout(() => play(game.winner === myIndex ? 'win' : 'lose'), RESULT_BEAT_MS);
+    return () => clearTimeout(t);
+  }, [showResult, myIndex, game.winner]);
+  const offline = new Set(roomPlayers.filter((p) => !p.connected).map((p) => p.id));
   const counts = cellCounts(game);
   const current = game.players[game.currentTurn];
-  const myTurn = !ended && !paused && game.currentTurn === myIndex && me?.status === 'active';
+  // The draw is still running, so the board is not anyone's to touch yet.
+  const myTurn =
+    !ended && !paused && !revealing && game.currentTurn === myIndex && me?.status === 'active';
 
   let banner: string;
-  if (ended) {
+  if (showResult) {
     banner = game.winner != null ? `${game.players[game.winner].name} wins!` : 'Nobody wins…';
+  } else if (ended) {
+    // Already decided, but naming the winner now would give away what the
+    // board is still in the middle of showing.
+    banner = 'Chain reaction…';
   } else if (paused) {
     banner = 'Game paused';
+  } else if (revealing) {
+    // Naming the starter here would give away the draw before it lands.
+    banner = 'Drawing who starts…';
+  } else if (premoveSet) {
+    // Ahead of the placement wording below, since a square lined up to open on
+    // is exactly the case that wording would otherwise swallow. Whose turn it
+    // is matters as much as ever — the chips and the page colour are still
+    // saying it — so the banner keeps saying it too, and adds what is new.
+    banner = `${myTurn ? 'Your turn' : `${current?.name}'s turn`} — premove set, tap it again to cancel`;
   } else if (game.phase === 'placement') {
     banner = myTurn
       ? 'Your turn — place your starting circle on any empty square'
@@ -66,32 +211,37 @@ export default function Game({
 
   return (
     <div className="game">
-      <div className="game-top">
-        <span className="room-tag">Room {roomCode}</span>
-        <button className="btn tiny subtle" onClick={onLeave}>
-          Leave
-        </button>
-      </div>
-
       <div className="chips">
         {game.players.map((p, i) => {
-          const color = p.status === 'abandoned' ? GREY : colorFor(i);
+          // Greyed the moment they drop, well before the game gives up on
+          // them: their circles only turn when the turn reaches them, so
+          // until then the chip is the only sign they are gone.
+          const away = offline.has(p.id);
+          const color = p.status === 'abandoned' || away ? GREY : colorFor(p.color);
           const classes = [
             'chip',
-            !ended && !paused && i === game.currentTurn && p.status === 'active' ? 'current' : '',
+            !ended && !paused && !revealing && i === game.currentTurn && p.status === 'active'
+              ? 'current'
+              : '',
             p.status === 'eliminated' ? 'eliminated' : '',
             p.status === 'abandoned' ? 'abandoned' : '',
+            away && p.status !== 'abandoned' ? 'away' : '',
           ]
             .filter(Boolean)
             .join(' ');
           return (
             <div key={p.id} className={classes} style={{ borderColor: color.main }}>
               <span className="swatch" style={{ backgroundColor: color.main }} />
-              <span className="chip-name">
-                {p.name}
-                {i === myIndex ? ' (you)' : ''}
-              </span>
+              <span className="chip-name">{p.name}</span>
               <span className="chip-count">{counts[i]}</span>
+              {game.clock && (
+                <ClockReadout
+                  clock={game.clock}
+                  seat={i}
+                  mine={i === myIndex}
+                  revealing={revealing}
+                />
+              )}
             </div>
           );
         })}
@@ -99,20 +249,38 @@ export default function Game({
 
       <div className={`turn-banner${myTurn ? ' mine' : ''}`}>
         <span>{banner}</span>
-        {!ended && !paused && turnDeadline != null && <Countdown deadline={turnDeadline} />}
       </div>
 
       <div className="board-wrap">
-        <Board game={game} moveEvent={moveEvent} myIndex={myIndex} canPlay={!!myTurn} onCell={onMove} />
+        <Board
+          game={game}
+          moveEvent={moveEvent}
+          myIndex={myIndex}
+          canPlay={!!myTurn}
+          onCell={onMove}
+          onSettled={setSettledSeq}
+          onPremove={setPremoveSet}
+        />
+
+        {reveal && !ended && (
+          <StartReveal
+            game={game}
+            myIndex={myIndex}
+            spin={reveal.spin}
+            onDone={onRevealDone}
+          />
+        )}
 
         {paused && !ended && (
-          <div className="overlay">
+          <div className="overlay page" role="dialog" aria-modal="true">
             <div className="overlay-card">
               <h3>Game paused</h3>
               {pauses.map((p) => (
                 <div key={p.playerId} className="pause-row">
-                  <span>
-                    Waiting for <strong>{p.playerName}</strong> to reconnect…{' '}
+                  <span className="pause-wait">
+                    <span>
+                      Waiting for <strong>{p.playerName}</strong> to reconnect…
+                    </span>
                     <Countdown deadline={p.deadline} />
                   </span>
                   {isHost && (
@@ -122,26 +290,17 @@ export default function Game({
                   )}
                 </div>
               ))}
-              <p className="overlay-note">
-                If they don't come back, their circles turn grey and stay capturable.
-              </p>
             </div>
           </div>
         )}
 
-        {ended && (
-          <div className="overlay">
+        {showResult && (
+          <div className="overlay page" role="dialog" aria-modal="true">
             <div className="overlay-card">
               {game.winner != null ? (
-                <>
-                  <span
-                    className="winner-swatch"
-                    style={{ backgroundColor: colorFor(game.winner).main }}
-                  />
-                  <h3>
-                    {game.winner === myIndex ? 'You win! 🎉' : `${game.players[game.winner].name} wins!`}
-                  </h3>
-                </>
+                <h3>
+                  {game.winner === myIndex ? 'You win! 🎉' : `${game.players[game.winner].name} wins!`}
+                </h3>
               ) : (
                 <h3>Game over</h3>
               )}

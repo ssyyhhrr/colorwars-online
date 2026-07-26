@@ -1,23 +1,47 @@
-import { useEffect, useRef, useState } from 'react';
-import type { Cell, CellUpdate, GameState } from '../../../shared/types';
+﻿import { useEffect, useRef, useState } from 'react';
+import type { Cell, CellUpdate, GamePlayer, GameState, Phase } from '../../../shared/types';
+import { isEnded } from '../../../shared/game';
+// A circle going off takes two beats: its dots turn into a square, then the
+// corners are thrown at the neighbours. Every explosion gets both, whether a
+// player tapped it or a chain reached it, and however long the chain runs on.
+// These live in shared because the server holds the next player's clock for
+// exactly this long, so a cascade never costs its victim their turn.
+import { FLIGHT_MS, SETTLE_MS, SQUARE_UP_MS, TURN_GAP_MS } from '../../../shared/timing';
+import { GREY, colorFor } from '../../../shared/colors';
 import type { MoveEvent } from '../App';
-import { GREY, colorFor } from '../colors';
 import { dotPositions, dotStyle } from '../dots';
+import { CAPTURE_GAP_MS, captureRate, play } from '../sound';
 
 type Dir = 'up' | 'down' | 'left' | 'right';
 
 /** A circle mid-explosion: emptied, with a copy flying at each neighbour. */
 interface Burst {
-  r: number;
-  c: number;
   color: string;
   dirs: Dir[];
   flyMs: number;
+  /** Dots thrown into each neighbour — more than one when the circle was
+      carried past four and so goes off several times over. */
+  times: number;
 }
 
-/** Beat before the first blast, so the tapped circle's dots can turn into a square. */
-const TAP_LEAD_MS = 340;
-const CHAIN_BUDGET_MS = 3600;
+/** A move lined up for a turn that has not come round yet. */
+interface Premove {
+  r: number;
+  c: number;
+  /**
+   * The square as it stood when it was picked — empty, while everyone is still
+   * opening, and their own circle once play is under way. A premove is a plan
+   * for that square as it was, so anything happening to it in the meantime
+   * calls the plan off rather than playing it into a square it was never
+   * meant for.
+   */
+  owner: number | null;
+  dots: number;
+}
+
+const NOWHERE: ReadonlySet<string> = new Set();
+const NO_BURSTS: ReadonlyMap<string, Burst> = new Map();
+const cellKey = (r: number, c: number) => `${r},${c}`;
 
 function cloneGrid(grid: Cell[][]): Cell[][] {
   return grid.map((row) => row.map((cell) => ({ ...cell })));
@@ -31,12 +55,40 @@ function applyUpdates(grid: Cell[][], updates: CellUpdate[]): Cell[][] {
   return next;
 }
 
-function directionTo(from: { r: number; c: number }, to: CellUpdate): Dir | null {
-  if (to.c === from.c && to.r === from.r - 1) return 'up';
-  if (to.c === from.c && to.r === from.r + 1) return 'down';
-  if (to.r === from.r && to.c === from.c - 1) return 'left';
-  if (to.r === from.r && to.c === from.c + 1) return 'right';
-  return null;
+/**
+ * Which way a bursting circle throws. Taken from the board's edges rather than
+ * from the squares that changed: two circles going off side by side each throw
+ * into the other, and reading the result back would miss one of them.
+ */
+function dirsFrom(r: number, c: number, size: number): Dir[] {
+  const out: Dir[] = [];
+  if (r > 0) out.push('up');
+  if (r < size - 1) out.push('down');
+  if (c > 0) out.push('left');
+  if (c < size - 1) out.push('right');
+  return out;
+}
+
+/** A player's colour on the board — grey once they have dropped out. */
+function boardColor(player: GamePlayer | undefined): string {
+  if (!player) return GREY.main;
+  return player.status === 'abandoned' ? GREY.main : colorFor(player.color).main;
+}
+
+/**
+ * A square this player could play on, now or later: any empty one while the
+ * opening circles are still going down, and one of their own after that. The
+ * single answer to that question — what may be tapped, what may be lined up,
+ * and whether something lined up earlier is still worth playing.
+ */
+function targetable(cell: Cell | undefined, phase: Phase, mine: number): boolean {
+  if (!cell) return false;
+  return phase === 'placement' ? cell.owner === null : cell.owner === mine;
+}
+
+/** Is this square still exactly the one the premove was set on? */
+function untouched(cell: Cell | undefined, at: Premove): boolean {
+  return !!cell && cell.owner === at.owner && cell.dots === at.dots;
 }
 
 function prefersReducedMotion(): boolean {
@@ -51,19 +103,80 @@ export default function Board({
   myIndex,
   canPlay,
   onCell,
+  onSettled,
+  onPremove,
 }: {
   game: GameState;
   moveEvent: MoveEvent | null;
   myIndex: number;
   canPlay: boolean;
   onCell: (r: number, c: number) => void;
+  /**
+   * The board has finished playing this move out, last blast and all. A result
+   * waits on this, so a win is announced by the board arriving at it rather
+   * than over the top of a cascade still in flight.
+   */
+  onSettled?: (seq: number) => void;
+  /** A move is lined up, or is no longer — so the banner can say so. */
+  onPremove?: (armed: boolean) => void;
 }) {
   const [grid, setGrid] = useState<Cell[][]>(() => cloneGrid(game.grid));
   const [animating, setAnimating] = useState(false);
-  const [burst, setBurst] = useState<Burst | null>(null);
+  // Every circle going off in the current wave, keyed by square. A wave fires
+  // as one, so there is rarely just the one.
+  const [bursts, setBursts] = useState<ReadonlyMap<string, Burst>>(NO_BURSTS);
+  // Squares a projectile has just been delivered to. Their circles are already
+  // on screen — the projectile flew there — so they must not be born again.
+  const [landed, setLanded] = useState<ReadonlySet<string>>(NOWHERE);
+  // How long dots take to slide into a new layout. Held here so that a chain
+  // played faster than full speed shortens the rotation to match, instead of
+  // bursting on top of a movement that is still running.
+  const [dotMoveMs, setDotMoveMs] = useState(Math.round(SQUARE_UP_MS * 0.94));
   const [reduced] = useState(prefersReducedMotion);
+  /**
+   * The square they have lined up for their next turn. Kept here rather than on
+   * the game: it is one player's plan and nobody else's business, and the board
+   * is the only place that knows both whose turn it is and whether the move
+   * before it has finished playing out.
+   */
+  const [premove, setPremove] = useState<Premove | null>(null);
+  /**
+   * A move is still having its turn: being shown, or being given its beat
+   * afterwards. Wider than `animating`, which covers only the cascade — a tap
+   * that sets nothing off still swings its dots round into a new layout, and
+   * that quiet quarter-second is the whole of what that turn looks like.
+   * Nothing lined up may go while this is true.
+   */
+  const [settling, setSettling] = useState(false);
+  /**
+   * The same thing again, kept where it can be read the instant it is written.
+   * A move arriving and a premove going out are handled by two effects, and both
+   * run in the same pass over the same commit — so state set by the first is
+   * still the old value to the second, and the premove would go out before the
+   * move that ought to have stopped it had been drawn at all. The ref is what
+   * the decision is made on; the state is only there to wake the effect up
+   * again when the wait is over.
+   */
+  const settlingRef = useRef(false);
+  /** `animating`, kept readable the instant it is written — see `settlingRef`. */
+  const animatingRef = useRef(false);
+  /**
+   * This turn has already been announced. Cleared when the turn passes on, so
+   * the next one is announced afresh.
+   */
+  const announced = useRef(false);
   const lastSeq = useRef(0);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  const settle = (busy: boolean) => {
+    settlingRef.current = busy;
+    setSettling(busy);
+  };
+
+  const animate = (running: boolean) => {
+    animatingRef.current = running;
+    setAnimating(running);
+  };
 
   const clearTimers = () => {
     for (const t of timers.current) clearTimeout(t);
@@ -72,58 +185,93 @@ export default function Board({
 
   useEffect(() => {
     if (moveEvent && moveEvent.seq !== lastSeq.current) {
-      lastSeq.current = moveEvent.seq;
+      const seq = moveEvent.seq;
+      lastSeq.current = seq;
       clearTimers();
       const { move, game: finalGame } = moveEvent;
 
       // The tap lands at once; its dots rotate into their new layout on their own.
       setGrid((g) => applyUpdates(g, [move.tap]));
-      setBurst(null);
+      setBursts(NO_BURSTS);
+      setLanded(NOWHERE);
+      // Your own only. It is the answer to having tapped — or, after a premove,
+      // to a turn that took itself — and neither is anything to tell the rest
+      // of the table about. What somebody else's move did is still heard: a
+      // cascade sounds for whoever is watching it cross the board.
+      if (move.playerIndex === myIndex) play('move');
+      // From here the board is this move's, until it has been shown and had its
+      // beat. Whatever happens below, nothing waiting on a turn may cut in.
+      settle(true);
+
+      const squareUp = reduced ? 0 : SQUARE_UP_MS;
+      const flyMs = reduced ? 30 : FLIGHT_MS;
+      // Under reduced motion there is nothing to watch and so nothing to wait
+      // for: turns follow one another as fast as they arrive.
+      const gap = reduced ? 0 : TURN_GAP_MS;
 
       const steps = move.steps;
       if (steps.length === 0) {
         setGrid(cloneGrid(finalGame.grid));
-        setAnimating(false);
+        animate(false);
+        onSettled?.(seq);
+        // Nothing went off, but the dots still swing round into their new
+        // layout — every opening circle goes down this way, and so does every
+        // tap that leaves a circle short of bursting.
+        timers.current.push(setTimeout(() => settle(false), squareUp + gap));
         return;
       }
-      setAnimating(true);
+      animate(true);
 
-      const lead = reduced ? 0 : TAP_LEAD_MS;
-      const perStep = reduced
-        ? 60
-        : Math.max(180, Math.min(420, Math.round(CHAIN_BUDGET_MS / steps.length)));
-      // The rest of each step is a pause, so a circle that has just been pushed
-      // to four dots can be seen squaring up before it goes off in turn.
-      const flyMs = Math.round(perStep * 0.72);
-      const color = colorFor(move.playerIndex).main;
+      // The gap between one blast landing and the next going off is exactly the
+      // squaring-up beat, so every explosion in the chain is paced like the tap
+      // that started it — no matter how far the cascade runs.
+      const perStep = squareUp + flyMs;
+      const lead = squareUp;
+      // What the waves sound at. The board's own pacing, except that it may not
+      // put two capture sounds closer together than a run of notes can be made
+      // of — which only ever comes up under reduced motion, where the cascade is
+      // collapsed to an instant and the climb is then the whole account left of
+      // how far the chain went.
+      const perSound = Math.max(perStep, CAPTURE_GAP_MS);
+      setDotMoveMs(squareUp ? Math.round(squareUp * 0.94) : 1);
+      const color = colorFor(game.players[move.playerIndex].color).main;
 
       steps.forEach((step, i) => {
         const launchAt = lead + i * perStep;
-        const source = step.updates.find(
-          (u) => u.r === step.exploded.r && u.c === step.exploded.c,
+        // The whole wave empties together and throws together.
+        const emptied = step.exploded.map((e) => ({ r: e.r, c: e.c, dots: 0, owner: null }));
+        const wave = new Map<string, Burst>(
+          step.exploded.map((e) => [
+            cellKey(e.r, e.c),
+            { color, flyMs, dirs: dirsFrom(e.r, e.c, game.size), times: e.times },
+          ]),
         );
-        const neighbours = step.updates.filter((u) => u !== source);
 
         timers.current.push(
           setTimeout(() => {
-            if (source) setGrid((g) => applyUpdates(g, [source]));
-            setBurst({
-              r: step.exploded.r,
-              c: step.exploded.c,
-              color,
-              flyMs,
-              dirs: neighbours
-                .map((n) => directionTo(step.exploded, n))
-                .filter((d): d is Dir => d !== null),
-            });
+            setGrid((g) => applyUpdates(g, emptied));
+            setBursts(wave);
           }, launchAt),
         );
 
         timers.current.push(
           setTimeout(() => {
-            setGrid((g) => applyUpdates(g, neighbours));
-            setBurst(null);
+            // Same tick as clearing the bursts, so React commits the handover
+            // in one paint: each projectile is replaced by the settled circle
+            // standing in exactly the spot the projectile had reached.
+            setGrid((g) => applyUpdates(g, step.updates));
+            setLanded(new Set(step.updates.map((u) => cellKey(u.r, u.c))));
+            setBursts(NO_BURSTS);
           }, launchAt + flyMs),
+        );
+
+        // One sound to the wave, on the landing rather than on the launch: the
+        // squares change hands as the dots arrive, and that is the moment worth
+        // marking. Higher for every wave the chain has already been through, so
+        // a reaction crossing the board is heard climbing as well as watched
+        // spreading.
+        timers.current.push(
+          setTimeout(() => play('capture', captureRate(i)), lead + flyMs + i * perSound),
         );
       });
 
@@ -131,72 +279,246 @@ export default function Board({
         setTimeout(
           () => {
             setGrid(cloneGrid(finalGame.grid));
-            setBurst(null);
-            setAnimating(false);
+            setBursts(NO_BURSTS);
+            setLanded(NOWHERE);
+            animate(false);
+            onSettled?.(seq);
           },
-          lead + steps.length * perStep + 40,
+          lead + steps.length * perStep + SETTLE_MS,
+        ),
+      );
+
+      // The beat afterwards, on its own timer so that the move is still
+      // reported finished the moment it finishes — a result waits on that, and
+      // should not be held back by a pause meant for the turn after it.
+      timers.current.push(
+        setTimeout(
+          () => settle(false),
+          lead + steps.length * perStep + SETTLE_MS + gap,
         ),
       );
     } else if (!moveEvent) {
       clearTimers();
       setGrid(cloneGrid(game.grid));
-      setBurst(null);
-      setAnimating(false);
+      setBursts(NO_BURSTS);
+      setLanded(NOWHERE);
+      animate(false);
+      settle(false);
     }
-  }, [moveEvent, game, reduced]);
+  }, [moveEvent, game, reduced, myIndex]);
 
   useEffect(() => clearTimers, []);
 
-  const myTint = myIndex >= 0 ? colorFor(myIndex).tint : undefined;
+  const me = myIndex >= 0 ? game.players[myIndex] : undefined;
+
+  useEffect(() => {
+    if (!premove) return;
+    // Checked against the board on screen as well as against the one the server
+    // sent. The screen is what says when: a chain takes seconds to cross the
+    // board, and the mark should go as the blast reaches that square rather
+    // than the moment the move arrives. The server's copy is what says whether:
+    // nothing is ever played off a view of the board that has fallen behind.
+    const alive =
+      me?.status === 'active' &&
+      !isEnded(game) &&
+      // Still the square they picked, and still a square they may play on. The
+      // second is not implied by the first: an empty square lined up during the
+      // opening is untouched but unplayable once everyone has opened.
+      targetable(game.grid[premove.r]?.[premove.c], game.phase, myIndex) &&
+      untouched(grid[premove.r]?.[premove.c], premove) &&
+      untouched(game.grid[premove.r]?.[premove.c], premove);
+    if (!alive) {
+      setPremove(null);
+      return;
+    }
+    // Their turn, the board has finished showing the move before it, and the
+    // beat after that has passed. Sent any sooner, this would land on top of
+    // the move that freed the board and the two turns would run into one.
+    // Read off the ref, not the state beside it: see where that is declared.
+    if (canPlay && !settlingRef.current) {
+      setPremove(null);
+      // Normally the chime below has already rung, a beat ago, when the board
+      // came free — this changes nothing. It only bites under reduced motion,
+      // where that beat is nothing at all and the two would otherwise land
+      // together; there the move going out is the better account of the two.
+      announced.current = true;
+      onCell(premove.r, premove.c);
+    }
+  }, [premove, grid, game, canPlay, animating, settling, myIndex, me]);
+
+  /**
+   * The board becoming yours. Not the moment the turn arrives, which can be a
+   * second or more earlier: a cascade is still crossing the board then, and a
+   * chime saying "go" over the top of one is simply wrong.
+   *
+   * Gated on the same thing a square's own clickability is, so the sound and
+   * the board agree about when you may act — and so a player quick off the mark
+   * cannot move before being told they could. Deliberately not the wait a
+   * premove serves, which runs on past this: that pause exists to keep two
+   * turns from running into one, and a hand on the board never needed it.
+   *
+   * Off the ref rather than the state beside it, for the reason given where
+   * that is declared; `animating` is in the list to wake this up again.
+   */
+  useEffect(() => {
+    if (!canPlay) {
+      announced.current = false;
+      return;
+    }
+    if (animatingRef.current || announced.current) return;
+    announced.current = true;
+    play('turn');
+  }, [canPlay, animating]);
+
+  const armed = premove !== null;
+  useEffect(() => {
+    onPremove?.(armed);
+  }, [armed]);
+
+  // Every square stays neutral except those held by the player currently
+  // choosing a move, which take their colour — so whose circles are in play
+  // is visible to everyone at the table, not just to whoever is on turn.
+  const activeSeat = isEnded(game) ? -1 : game.currentTurn;
+  const activeTint = activeSeat >= 0 ? colorFor(game.players[activeSeat].color).tint : undefined;
+
+  // The square play was last on, marked in the colour of whoever put it there.
+  const last = game.lastMove;
+  const lastCell = last ? cellKey(last.r, last.c) : null;
+  const lastColor = last ? boardColor(game.players[last.seat]) : null;
+  const lastName = last ? game.players[last.seat]?.name : null;
+  // The mark lands with a flash of colour, but only for a move actually watched
+  // arriving: a board picked up part way through has a last move to point at,
+  // and nothing that has just happened on it. Keyed by the move, so two taps on
+  // the same square flash twice rather than once.
+  const flashSeq =
+    moveEvent && cellKey(moveEvent.move.tap.r, moveEvent.move.tap.c) === lastCell
+      ? moveEvent.seq
+      : null;
+
+  // Anyone with a turn still to come may line one up — including the opening,
+  // where the plan is a square to start on rather than a circle to grow. Not a
+  // watcher, who has no seat to play from; and not somebody who has already put
+  // their opening circle down, whose next turn is a different game entirely.
+  const canQueue =
+    !isEnded(game) &&
+    me?.status === 'active' &&
+    (game.phase !== 'placement' || !me.hasPlaced);
+  const myColor = me ? boardColor(me) : null;
+
+  /** Pick this square for the next turn, or let it go if it is already picked. */
+  const toggle = (r: number, c: number) =>
+    setPremove((p) => {
+      if (p && p.r === r && p.c === c) return null;
+      const { owner, dots } = game.grid[r][c];
+      return { r, c, owner, dots };
+    });
 
   return (
     <div
       className="board"
-      style={{ gridTemplateColumns: `repeat(${game.size}, 1fr)`, ['--size' as any]: game.size }}
+      style={
+        {
+          gridTemplateColumns: `repeat(${game.size}, 1fr)`,
+          '--size': game.size,
+          '--dot-move': `${dotMoveMs}ms`,
+        } as React.CSSProperties
+      }
     >
       {grid.map((row, r) =>
         row.map((cell, c) => {
-          const clickable =
-            canPlay &&
-            !animating &&
-            (game.phase === 'placement' ? cell.owner === null : cell.owner === myIndex);
+          const clickable = canPlay && !animating && targetable(cell, game.phase, myIndex);
           const owner = cell.owner;
-          const ownerStatus = owner != null ? game.players[owner]?.status : null;
-          const circleColor =
-            owner == null ? null : ownerStatus === 'abandoned' ? GREY.main : colorFor(owner).main;
-          const bursting = burst?.r === r && burst?.c === c;
-          const key = `${r},${c}`;
+          const holder = owner != null ? game.players[owner] : null;
+          const circleColor = holder == null ? null : boardColor(holder);
+          const key = cellKey(r, c);
+          const burst = bursts.get(key);
+          const justLanded = landed.has(key);
+          const marked = key === lastCell;
+          // Read off the game rather than off the board on screen: what they are
+          // choosing is a move for later, so it is the settled square that is
+          // theirs to choose, not whatever a cascade is passing through now.
+          const premovable =
+            canQueue && !clickable && targetable(game.grid[r][c], game.phase, myIndex);
+          const premoved = premove?.r === r && premove?.c === c;
+          const what =
+            owner == null
+              ? `Empty square ${r + 1},${c + 1}`
+              : `${game.players[owner]?.name}'s circle with ${cell.dots} dot${cell.dots === 1 ? '' : 's'}`;
+          const notes = [marked ? `${lastName} played here` : '', premoved ? 'premove set' : '']
+            .filter(Boolean)
+            .join(', ');
           return (
             <button
               key={key}
-              className={`cell${clickable ? ' clickable' : ''}${bursting ? ' bursting' : ''}`}
-              style={clickable && myTint ? { backgroundColor: myTint } : undefined}
-              onClick={() => clickable && onCell(r, c)}
-              aria-label={
-                owner == null
-                  ? `Empty square ${r + 1},${c + 1}`
-                  : `${game.players[owner]?.name}'s circle with ${cell.dots} dot${cell.dots === 1 ? '' : 's'}`
+              className={`cell${clickable ? ' clickable' : ''}${premovable ? ' premovable' : ''}${burst ? ' bursting' : ''}`}
+              style={
+                activeTint && owner === activeSeat ? { backgroundColor: activeTint } : undefined
               }
+              onClick={() => {
+                if (clickable) {
+                  // Playing by hand settles it, so anything lined up is moot —
+                  // and would otherwise still be sitting armed during the beat
+                  // after this move, to be sent as a second one.
+                  setPremove(null);
+                  onCell(r, c);
+                } else if (premovable) toggle(r, c);
+              }}
+              aria-label={notes ? `${what} — ${notes}` : what}
             >
+              {marked && lastColor && (
+                <span className="last-move" style={{ '--last': lastColor } as React.CSSProperties}>
+                  {flashSeq !== null && <span key={flashSeq} className="last-flash" />}
+                </span>
+              )}
+
               {owner != null && cell.dots > 0 && circleColor && (
-                <span className="circle" style={{ backgroundColor: circleColor }}>
+                <span
+                  className="circle"
+                  style={
+                    {
+                      backgroundColor: circleColor,
+                      // Already at full size as the projectile, so its entry
+                      // animation has nothing left to do.
+                      ...(justLanded ? { '--enter-circle': '1' } : null),
+                    } as React.CSSProperties
+                  }
+                >
                   {dotPositions(cell.dots).map((dot, i, all) => (
                     <span
                       key={i}
                       className="dot"
-                      style={dotStyle(dot, all.length) as React.CSSProperties}
+                      style={dotStyle(dot, all.length, justLanded) as React.CSSProperties}
                     />
                   ))}
                 </span>
               )}
 
-              {bursting &&
+              {/* After the circle, so on a crowded board — where the ring comes
+                  down almost onto the circle's rim — it reads as an outline
+                  around it rather than disappearing behind it. */}
+              {premoved && myColor && (
+                <span className="premove" style={{ '--pre': myColor } as React.CSSProperties} />
+              )}
+
+              {burst &&
                 burst.dirs.map((dir) => (
                   <span
                     key={dir}
                     className={`projectile ${dir}`}
                     style={{ backgroundColor: burst.color, animationDuration: `${burst.flyMs}ms` }}
-                  />
+                  >
+                    {/* Carries its dots, so what flies out is the finished
+                        circle rather than a blank disc that grows them on
+                        arrival. Full size and opacity from the outset, and as
+                        many dots as this blast is about to deliver. */}
+                    {dotPositions(burst.times).map((dot, i, all) => (
+                      <span
+                        key={i}
+                        className="dot"
+                        style={dotStyle(dot, all.length, true) as React.CSSProperties}
+                      />
+                    ))}
+                  </span>
                 ))}
             </button>
           );

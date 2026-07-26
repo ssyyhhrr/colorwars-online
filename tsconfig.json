@@ -12,5 +12,5 @@
     "forceConsistentCasingInFileNames": true,
     "types": ["node"]
   },
-  "include": ["client/src", "server", "shared"]
+  "include": ["client/src", "server", "shared", "scripts"]
 }

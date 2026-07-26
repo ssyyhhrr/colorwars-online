@@ -12,6 +12,43 @@ export interface GamePlayer {
   name: string;
   status: PlayerStatus;
   hasPlaced: boolean;
+  /** Index into PLAYER_COLORS. Chosen in the lobby, so not the seat number. */
+  color: number;
+}
+
+/** A chess clock's settings: what everyone starts with, and what a move buys back. */
+export interface TimeControl {
+  id: string;
+  /** How it reads in the lobby, in chess.com's shorthand. */
+  label: string;
+  initialMs: number;
+  incrementMs: number;
+}
+
+export interface ClockState {
+  /** What is left on each seat's clock, true as of the moment this was sent. */
+  remaining: number[];
+  /**
+   * The seat holding the clock, or null when nobody is: the game is paused for
+   * a player who dropped, or it is over. The receiver counts the running seat
+   * down from when this arrived rather than from a timestamp, so nothing here
+   * needs the two machines to agree what the time is.
+   */
+  running: number | null;
+  /**
+   * How long before that seat's clock actually starts moving, from when this was
+   * sent. Only ever above zero while the draw for who opens is still on screen —
+   * the board is not playable through it, so it is not paid for either.
+   */
+  startsIn: number;
+}
+
+/** The square somebody last played on, so the board can say where it was. */
+export interface LastMove {
+  r: number;
+  c: number;
+  /** Seat index of whoever played it. */
+  seat: number;
 }
 
 export interface GameState {
@@ -22,6 +59,15 @@ export interface GameState {
   currentTurn: number;
   phase: Phase;
   winner: number | null;
+  /** The clocks, or null when the room is playing untimed. */
+  clock: ClockState | null;
+  /**
+   * The square the last move was played on, or null before anyone has moved.
+   * Part of the state rather than something read off the move broadcast, so a
+   * board picked up part way through — rejoining, or arriving to watch — knows
+   * where play just was, and a pause does not wipe the mark.
+   */
+  lastMove: LastMove | null;
 }
 
 export interface CellUpdate {
@@ -31,8 +77,27 @@ export interface CellUpdate {
   owner: number | null;
 }
 
+/** A circle going off, and how many times over. */
+export interface ExplodedCell {
+  r: number;
+  c: number;
+  /**
+   * How many dots this circle throws at each of its neighbours. One normally —
+   * but a circle carried past four by several blasts landing at the same moment
+   * goes off once for every one of them.
+   */
+  times: number;
+}
+
+/**
+ * One wave of a chain reaction. Every circle that has reached four dots goes
+ * off at the same moment, not one after another, so a cascade spreads outwards
+ * as a front rather than crawling from square to square.
+ */
 export interface ExplosionStep {
-  exploded: { r: number; c: number };
+  /** Every circle going off together in this wave. */
+  exploded: ExplodedCell[];
+  /** Each affected square's state once the whole wave has landed. */
   updates: CellUpdate[];
 }
 
@@ -46,6 +111,8 @@ export interface LobbyPlayer {
   id: string;
   name: string;
   connected: boolean;
+  /** Index into PLAYER_COLORS, unique within the room. */
+  color: number;
 }
 
 export interface RoomView {
@@ -53,6 +120,12 @@ export interface RoomView {
   hostId: string;
   status: 'lobby' | 'ingame';
   players: LobbyPlayer[];
+  /**
+   * The host's choice of clock, or null for untimed play. Sent to everyone, not
+   * only the host who set it: what you are about to be timed to is worth knowing
+   * before the board appears.
+   */
+  timeControlId: string | null;
 }
 
 export interface PauseInfo {
@@ -61,15 +134,26 @@ export interface PauseInfo {
   deadline: number;
 }
 
-export type GameUpdateReason = 'move' | 'skip' | 'pause' | 'resume' | 'abandon';
+export interface GameStarted {
+  game: GameState;
+  pauses: PauseInfo[];
+  hostId: string;
+  /**
+   * Where the wheel showing who starts should come to rest within the winning
+   * slice, 0 to 1. Decided here rather than in each client, so everyone sees
+   * the same wheel stop in the same place.
+   */
+  spin: number;
+}
+
+export type GameUpdateReason = 'move' | 'pause' | 'resume' | 'abandon' | 'timeout';
 
 export interface GameUpdate {
   reason: GameUpdateReason;
   move?: MoveBroadcast;
-  skippedPlayer?: number;
+  /** The seat that has just dropped out — walked away, or run out of time. */
   abandonedPlayer?: number;
   game: GameState;
-  turnDeadline: number | null;
   pauses: PauseInfo[];
   hostId: string;
 }

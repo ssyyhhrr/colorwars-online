@@ -1,14 +1,19 @@
 import { useState } from 'react';
 import HowToPlay from './HowToPlay';
 
-const NAME_KEY = 'colorwars-name';
+export const NAME_KEY = 'colorwars-name';
 
 export default function Home({
   onCreate,
   onJoin,
+  invite,
+  onDismissInvite,
 }: {
   onCreate: (name: string) => void;
   onJoin: (code: string, name: string) => void;
+  /** Room code from an invite link, when the visitor still needs to pick a name. */
+  invite: string | null;
+  onDismissInvite: () => void;
 }) {
   const [name, setName] = useState(() => localStorage.getItem(NAME_KEY) ?? '');
   const [code, setCode] = useState('');
@@ -28,6 +33,47 @@ export default function Home({
         <span className="title-online">online</span>
       </h1>
 
+      {invite ? (
+        <div className="card home">
+          <p className="subtitle">
+            You’ve been invited to room <strong>{invite}</strong> — pick a name and jump in.
+          </p>
+
+          <label className="field">
+            <span className="field-head">
+              <span>Your name</span>
+              <span className="player-badge">2–8 players</span>
+            </span>
+            <input
+              value={name}
+              maxLength={16}
+              placeholder="e.g. Hayden"
+              autoFocus
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  remember();
+                  onJoin(invite, name.trim());
+                }
+              }}
+            />
+          </label>
+
+          <button
+            className="btn primary"
+            onClick={() => {
+              remember();
+              onJoin(invite, name.trim());
+            }}
+          >
+            Join room
+          </button>
+
+          <button className="btn subtle" onClick={onDismissInvite}>
+            Leave
+          </button>
+        </div>
+      ) : (
       <div className="card home">
         <p className="subtitle">
           Fill your circles, set off chain reactions, and take over the whole board.
@@ -41,7 +87,7 @@ export default function Home({
           <input
             value={name}
             maxLength={16}
-            placeholder="e.g. Sam"
+            placeholder="e.g. Hayden"
             onChange={(e) => setName(e.target.value)}
           />
         </label>
@@ -84,6 +130,7 @@ export default function Home({
           </button>
         </div>
       </div>
+      )}
 
       <button className="how-to-play-btn" onClick={() => setShowRules(true)}>
         <span aria-hidden="true">?</span> How to play

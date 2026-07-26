@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import MiniBoard, { cell, e, type MiniFrame } from './MiniBoard';
+import MiniBoard, { cell, e, lined, type MiniFrame } from './MiniBoard';
 
 // Player 0 is coral, player 1 is sky — matching the seat colours in colors.ts.
 const YOU = 0;
@@ -70,6 +70,29 @@ const CHAIN: MiniFrame[] = [
   ],
 ];
 
+// Two circles going off together, both reaching the middle one. It is on three,
+// so the pair of dots carries it past four — and it goes off twice over, which
+// is why every one of its neighbours ends on two rather than one.
+const DOUBLE: MiniFrame[] = [
+  [
+    [e, cell(YOU, 4), e],
+    [cell(YOU, 4), cell(YOU, 3), e],
+    [e, e, cell(RIVAL, 1)],
+  ],
+  // Both blasts land on the middle circle. It shows four, holding five.
+  [
+    [cell(YOU, 2), e, cell(YOU, 1)],
+    [e, cell(YOU, 4), e],
+    [cell(YOU, 1), e, cell(RIVAL, 1)],
+  ],
+  // So it throws two dots each way instead of one.
+  [
+    [cell(YOU, 2), cell(YOU, 2), cell(YOU, 1)],
+    [cell(YOU, 2), e, cell(YOU, 2)],
+    [cell(YOU, 1), cell(YOU, 2), cell(RIVAL, 1)],
+  ],
+];
+
 // A single legal blast: the four-dot circle bursts, and the two rival circles
 // it reaches are both captured, leaving them with nothing on the board.
 const WIN: MiniFrame[] = [
@@ -82,6 +105,23 @@ const WIN: MiniFrame[] = [
     [e, cell(YOU, 2), e],
     [cell(YOU, 1), e, cell(YOU, 2)],
     [cell(YOU, 1), cell(YOU, 1), e],
+  ],
+];
+
+// The rival is left alone across both frames: it is their turn, and the whole
+// point is that nothing on the board has to change for you to pick your square.
+// The ring comes last rather than first, so that the frame a reader who has
+// asked for less motion is left looking at is the one with the mark in it.
+const PREMOVE: MiniFrame[] = [
+  [
+    [e, e, e],
+    [cell(YOU, 2), e, cell(RIVAL, 2)],
+    [e, e, e],
+  ],
+  [
+    [e, e, e],
+    [lined(YOU, 2), e, cell(RIVAL, 2)],
+    [e, e, e],
   ],
 ];
 
@@ -118,10 +158,22 @@ const STEPS: Step[] = [
     label: 'An explosion capturing a rival circle, which then explodes in turn',
   },
   {
+    title: 'Struck twice, bursts twice',
+    body: 'Blasts reaching the same circle at the same moment all land. One already on three is carried past four — it still shows four, but it goes off twice over, throwing two dots into every neighbour instead of one. That’s what turns a long chain into a runaway one.',
+    frames: DOUBLE,
+    label: 'A circle struck from two sides at once, which then bursts twice into every neighbour',
+  },
+  {
     title: 'Last one standing wins',
-    body: 'Lose every circle and you’re out. Take the whole board and you win.',
+    body: 'Lose every circle and you’re out — and if the room is playing to a clock, so is anyone whose time runs out. Take the whole board and you win.',
     frames: WIN,
     label: 'A bursting circle capturing the last two rival circles on the board',
+  },
+  {
+    title: 'Line up your next move',
+    body: 'While you’re waiting, tap one of your own circles — or any empty square, if you haven’t opened yet — to line your next move up. It plays itself as soon as your turn comes round. Tap it again to cancel, and if that square is taken before you get there, the plan is dropped.',
+    frames: PREMOVE,
+    label: 'A circle gaining a dashed ring, marking it as the move lined up for the next turn',
   },
 ];
 

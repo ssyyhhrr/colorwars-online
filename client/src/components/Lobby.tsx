@@ -1,12 +1,16 @@
+import { PLAYER_COLORS, colorFor } from '../../../shared/colors';
+import { TIME_CONTROLS, timeControlLabel } from '../../../shared/timeControls';
 import type { RoomView } from '../../../shared/types';
-import { gridSizeFor } from '../../../shared/game';
-import { colorFor } from '../colors';
+import { roomLink } from '../App';
+import { copyText } from '../clipboard';
 
 export default function Lobby({
   room,
   playerId,
   onStart,
   onKick,
+  onColor,
+  onTimeControl,
   onLeave,
   onToast,
 }: {
@@ -14,19 +18,29 @@ export default function Lobby({
   playerId: string;
   onStart: () => void;
   onKick: (id: string) => void;
+  onColor: (color: number) => void;
+  onTimeControl: (id: string | null) => void;
   onLeave: () => void;
   onToast: (msg: string) => void;
 }) {
   const isHost = playerId === room.hostId;
-  const size = gridSizeFor(Math.max(2, room.players.length));
+  const me = room.players.find((p) => p.id === playerId);
+  // Who holds each colour, yourself left out — so your own stays pickable and
+  // reads as the one you have rather than as one that is spoken for.
+  const heldBy = new Map(
+    room.players.filter((p) => p.id !== playerId).map((p) => [p.color, p.name]),
+  );
 
   const copyCode = async () => {
-    try {
-      await navigator.clipboard.writeText(room.code);
-      onToast('Room code copied!');
-    } catch {
-      onToast(`Room code: ${room.code}`);
-    }
+    if (await copyText(room.code)) onToast('Room code copied!');
+    else onToast(`Room code: ${room.code}`);
+  };
+
+  const copyLink = async () => {
+    const link = roomLink(room.code);
+    if (await copyText(link)) onToast('Invite link copied!');
+    // No clipboard access at all — at least show the link so it can be copied by hand.
+    else onToast(link);
   };
 
   return (
@@ -36,16 +50,25 @@ export default function Lobby({
         {room.code}
         <span className="copy-hint">tap to copy</span>
       </button>
-      <p className="subtitle">Share this code with friends so they can join.</p>
+      <button className="btn copy-link" onClick={copyLink}>
+        🔗 Copy invite link
+      </button>
+      <p className="subtitle">
+        Friends with the link join in one tap — or share the code instead.
+      </p>
 
       <ul className="player-list">
-        {room.players.map((p, i) => (
-          <li key={p.id} className="player-row">
-            <span className="swatch" style={{ backgroundColor: colorFor(i).main }} />
+        {room.players.map((p) => (
+          <li key={p.id} className={`player-row${p.connected ? '' : ' away'}`}>
+            <span className="swatch" style={{ backgroundColor: colorFor(p.color).main }} />
             <span className="player-name">
               {p.name}
               {p.id === playerId && <em> (you)</em>}
             </span>
+            {/* Only ever the host: nobody else's seat outlives their connection.
+                Said plainly, because a name sitting there greyed out with
+                nothing happening otherwise looks like a fault. */}
+            {!p.connected && <span className="away-note">disconnected</span>}
             {p.id === room.hostId && <span className="badge">Host</span>}
             {isHost && p.id !== playerId && (
               <button className="btn tiny danger" onClick={() => onKick(p.id)}>
@@ -56,9 +79,64 @@ export default function Lobby({
         ))}
       </ul>
 
-      <p className="grid-hint">
-        {room.players.length} player{room.players.length === 1 ? '' : 's'} → {size}×{size} board
-      </p>
+      {me && (
+        <div className="color-pick">
+          <p className="pick-label" id="color-pick-label">
+            Your colour
+          </p>
+          {/* A group of toggles rather than a radiogroup: these are tabbed
+              through one by one, and radio roles would promise the arrow-key
+              behaviour that goes with them. */}
+          <div className="swatch-row" role="group" aria-labelledby="color-pick-label">
+            {PLAYER_COLORS.map((c, i) => {
+              const holder = heldBy.get(i);
+              const mine = me.color === i;
+              return (
+                <button
+                  key={c.name}
+                  type="button"
+                  aria-pressed={mine}
+                  // Taken colours stay on show rather than disappearing, so the
+                  // row does not reshuffle under your finger as people join.
+                  disabled={holder !== undefined}
+                  className={`swatch-pick${mine ? ' mine' : ''}`}
+                  style={{ backgroundColor: c.main }}
+                  onClick={() => !mine && onColor(i)}
+                  aria-label={holder !== undefined ? `${c.name} — taken by ${holder}` : c.name}
+                  title={holder !== undefined ? `Taken by ${holder}` : c.name}
+                />
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <div className="time-pick">
+        <p className="pick-label" id="time-pick-label">
+          Time control
+        </p>
+        {isHost ? (
+          <div className="time-row" role="group" aria-labelledby="time-pick-label">
+            {/* Untimed sits at the head of the row rather than off on its own:
+                it is one of the settings, not the absence of the setting. */}
+            {[null, ...TIME_CONTROLS.map((t) => t.id)].map((id) => (
+              <button
+                key={id ?? 'none'}
+                type="button"
+                aria-pressed={room.timeControlId === id}
+                className={`time-opt${room.timeControlId === id ? ' picked' : ''}`}
+                onClick={() => onTimeControl(id)}
+              >
+                {timeControlLabel(id)}
+              </button>
+            ))}
+          </div>
+        ) : (
+          /* Not theirs to set, but very much theirs to know: walking into a
+             three-minute game expecting to think it over is a nasty surprise. */
+          <p className="time-set">{timeControlLabel(room.timeControlId)}</p>
+        )}
+      </div>
 
       {isHost ? (
         <button className="btn primary" disabled={room.players.length < 2} onClick={onStart}>

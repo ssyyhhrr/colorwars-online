@@ -5,9 +5,32 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <link
       rel="icon"
-      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='45' fill='%23f2756a'/><circle cx='50' cy='30.3' r='9.9' fill='white'/><circle cx='32.9' cy='59.9' r='9.9' fill='white'/><circle cx='67.1' cy='59.9' r='9.9' fill='white'/></svg>"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='45' fill='%23f2756a'/><circle cx='50' cy='32.8' r='9.9' fill='white'/><circle cx='32.9' cy='62.4' r='9.9' fill='white'/><circle cx='67.1' cy='62.4' r='9.9' fill='white'/></svg>"
     />
-    <title>Color Wars Online</title>
+    <title>Color Wars</title>
+    <meta
+      name="description"
+      content="Fill your circles, set off chain reactions, and take over the whole board."
+    />
+    <!-- Discord tints an embed's left edge with this. -->
+    <meta name="theme-color" content="#f2756a" />
+
+    <!-- Link previews. These have to be static: the crawlers that read them do
+         not run JavaScript, so nothing React sets at runtime is ever seen. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Color Wars Online" />
+    <meta property="og:title" content="Color Wars Online" />
+    <meta
+      property="og:description"
+      content="Fill your circles, set off chain reactions, and take over the whole board."
+    />
+    <meta property="og:image" content="/og.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="A coral circle holding three white dots" />
+    <!-- Without this the image is shown as a small thumbnail rather than a card. -->
+    <meta name="twitter:card" content="summary_large_image" />
   </head>
   <body>
     <div id="root"></div>

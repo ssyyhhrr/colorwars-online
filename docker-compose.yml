@@ -1,0 +1,19 @@
+name: colorwars-online
+
+services:
+  game:
+    container_name: colorwars-online
+    build:
+      context: .
+    # No published ports: the server listens on 3001 inside the container and is
+    # reached as colorwars-online:3001 over opt_mynet. Nothing is bound on the
+    # host, so it is unreachable except through whatever proxies it on that
+    # network.
+    networks:
+      - opt_mynet
+    restart: unless-stopped
+
+networks:
+  opt_mynet:
+    external: true
+    name: opt_mynet

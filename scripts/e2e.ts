@@ -2,6 +2,7 @@
 //   PORT=3101 npm start        (PowerShell: $env:PORT='3101'; npm start)
 //   npm run e2e
 import { io, Socket } from 'socket.io-client';
+import { REVEAL_TOTAL_MS } from '../shared/timing';
 
 // Point at a running server, or at the Vite dev server to exercise its proxy too.
 const URL = process.env.E2E_URL ?? 'http://localhost:3101';
@@ -36,12 +37,54 @@ function waitFor(sock: Socket, event: string, pred: (p: any) => boolean = () => 
   });
 }
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+const NEIGHBOURS = [
+  [-1, 0],
+  [1, 0],
+  [0, -1],
+  [0, 1],
+] as const;
+
+/**
+ * A move that keeps a game going, rather than one that plays it well: an
+ * opening circle away from everybody else's, and after that the emptiest circle
+ * its owner has. Three circles opened side by side set off a cascade that ends
+ * the game on the first tap, which is no use to a test that needs several turns
+ * to work with.
+ */
+function quietMove(game: any, seat: number): { r: number; c: number } {
+  const options: { r: number; c: number; rank: number }[] = [];
+  for (let r = 0; r < game.size; r++) {
+    for (let c = 0; c < game.size; c++) {
+      const cell = game.grid[r][c];
+      if (game.phase === 'placement') {
+        if (cell.owner === null) {
+          const crowded = NEIGHBOURS.some(([dr, dc]) => game.grid[r + dr]?.[c + dc]?.owner != null);
+          options.push({ r, c, rank: crowded ? 1 : 0 });
+        }
+      } else if (cell.owner === seat) {
+        options.push({ r, c, rank: cell.dots });
+      }
+    }
+  }
+  options.sort((a, b) => a.rank - b.rank);
+  if (!options.length) throw new Error(`no legal move for seat ${seat}`);
+  return { r: options[0].r, c: options[0].c };
+}
+
 let failures = 0;
-function check(label: string, cond: boolean) {
-  if (cond) console.log(`  ok  ${label}`);
+/**
+ * `detail` is for the checks that measure something rather than simply assert
+ * it — a clock, a count — and it is printed whether they pass or fail. Reading
+ * what the number actually was is most of the value of having taken it.
+ */
+function check(label: string, cond: boolean, detail?: string) {
+  const line = detail ? `${label} — ${detail}` : label;
+  if (cond) console.log(`  ok  ${line}`);
   else {
     failures++;
-    console.error(`FAIL  ${label}`);
+    console.error(`FAIL  ${line}`);
   }
 }
 
@@ -57,8 +100,24 @@ async function main() {
   const bobUpdate = waitFor(alice, 'room:update', (v) => v.players.length === 2);
   const joined = await emitAck(bob, 'room:join', { code, name: 'Bob' });
   check('bob joined', joined.ok);
-  await bobUpdate;
+  const afterJoin = await bobUpdate;
   check('alice saw bob join', true);
+
+  // colours — handed out in order on arrival, swappable while still in the lobby
+  check(
+    'joining takes the first free colour',
+    afterJoin.players[0].color === 0 && afterJoin.players[1].color === 1,
+  );
+  check("a colour someone else holds is refused", !(await emitAck(bob, 'room:color', { color: 0 })).ok);
+  check('a colour past the end of the palette is refused', !(await emitAck(bob, 'room:color', { color: 99 })).ok);
+  check('a colour that is not a number is refused', !(await emitAck(bob, 'room:color', { color: 'red' })).ok);
+
+  const colorUpdate = waitFor(alice, 'room:update', (v) => v.players[1].color === 4);
+  check('bob takes a free colour', (await emitAck(bob, 'room:color', { color: 4 })).ok);
+  await colorUpdate;
+  check('alice saw the change', true);
+  // The one he gave up went back into the pool.
+  check('alice takes the colour bob let go', (await emitAck(alice, 'room:color', { color: 1 })).ok);
 
   // start
   const started = Promise.all([waitFor(alice, 'game:started'), waitFor(bob, 'game:started')]);
@@ -67,65 +126,468 @@ async function main() {
   const [gsA] = await started;
   check('5x5 board', gsA.game.size === 5);
   check('placement phase', gsA.game.phase === 'placement');
-  check('turn deadline set', typeof gsA.turnDeadline === 'number');
+  check(
+    'lobby colours carried into the game',
+    gsA.game.players[0].color === 1 && gsA.game.players[1].color === 4,
+  );
+  check('colours are fixed once play starts', !(await emitAck(bob, 'room:color', { color: 2 })).ok);
+  // Nothing was set in the lobby, so nothing is timed — untimed stays the default.
+  check('an untimed game carries no clock', gsA.game.clock === null);
+  check('and nothing is marked before anyone has played', gsA.game.lastMove === null);
+
+  // Who opens is drawn at random when the game starts, so the script follows
+  // the board rather than assuming it is Alice. Everything below is written in
+  // terms of the player on turn and the player waiting.
+  const openerSeat: number = gsA.game.currentTurn;
+  const waiterSeat = 1 - openerSeat;
+  const opener = openerSeat === 0 ? alice : bob;
+  const waiter = openerSeat === 0 ? bob : alice;
+  const waiterName = openerSeat === 0 ? 'Bob' : 'Alice';
+  // The key to a seat, which is handed only to the socket that took it — not
+  // the player id, which everybody in the room is sent.
+  const waiterToken = openerSeat === 0 ? joined.token : created.token;
+  console.log(`  ..  ${openerSeat === 0 ? 'Alice' : 'Bob'} opens`);
 
   // wrong-turn move rejected
-  const badMove = await emitAck(bob, 'game:move', { r: 0, c: 0 });
+  const badMove = await emitAck(waiter, 'game:move', { r: 0, c: 0 });
   check('out-of-turn move rejected', !badMove.ok);
 
   // placements (far apart so the first explosion does not end the game)
-  let upd = waitFor(bob, 'game:update', (u) => u.reason === 'move');
-  check('alice placement ok', (await emitAck(alice, 'game:move', { r: 2, c: 2 })).ok);
+  let upd = waitFor(waiter, 'game:update', (u) => u.reason === 'move');
+  check('opener placement ok', (await emitAck(opener, 'game:move', { r: 2, c: 2 })).ok);
   let u = await upd;
   check('placement broadcast tap 3 dots', u.move.tap.dots === 3);
+  check(
+    'the square played on is marked',
+    u.game.lastMove?.r === 2 && u.game.lastMove?.c === 2 && u.game.lastMove?.seat === openerSeat,
+  );
 
-  upd = waitFor(alice, 'game:update', (u2) => u2.reason === 'move');
-  check('bob placement ok', (await emitAck(bob, 'game:move', { r: 0, c: 0 })).ok);
+  upd = waitFor(opener, 'game:update', (u2) => u2.reason === 'move');
+  check('waiter placement ok', (await emitAck(waiter, 'game:move', { r: 0, c: 0 })).ok);
   u = await upd;
   check('playing phase after placements', u.game.phase === 'playing');
-  check("alice's turn", u.game.currentTurn === 0);
+  check('opener to move again', u.game.currentTurn === openerSeat);
 
-  // alice taps her 3-dot circle -> explosion (bob not adjacent, game continues)
-  upd = waitFor(bob, 'game:update', (u2) => u2.reason === 'move');
-  check('alice tap ok', (await emitAck(alice, 'game:move', { r: 2, c: 2 })).ok);
+  // opener taps their 3-dot circle -> explosion. The far corner is out of
+  // reach, so the other player keeps a circle and the game carries on.
+  upd = waitFor(waiter, 'game:update', (u2) => u2.reason === 'move');
+  check('opener tap ok', (await emitAck(opener, 'game:move', { r: 2, c: 2 })).ok);
   u = await upd;
   check('explosion had steps', u.move.steps.length >= 1);
   check('game still playing', u.game.phase === 'playing');
-  check('center emptied, neighbours owned by alice', u.game.grid[2][2].owner === null && u.game.grid[1][2].owner === 0);
+  check(
+    'centre emptied, neighbours captured',
+    u.game.grid[2][2].owner === null && u.game.grid[1][2].owner === openerSeat,
+  );
+  // The square is empty now — the mark is where they tapped, which is the thing
+  // a cascade makes hard to see, not where the cascade ended up.
+  check(
+    'the mark stays on the square tapped, blown up or not',
+    u.game.lastMove?.r === 2 && u.game.lastMove?.c === 2,
+  );
 
-  // disconnect bob -> pause
-  const pauseP = waitFor(alice, 'game:update', (u2) => u2.reason === 'pause');
-  bob.disconnect();
+  // disconnect the waiting player -> pause
+  const pauseP = waitFor(opener, 'game:update', (u2) => u2.reason === 'pause');
+  waiter.disconnect();
   const pu = await pauseP;
-  check('pause broadcast with bob listed', pu.pauses.length === 1 && pu.pauses[0].playerName === 'Bob');
-  check('turn timer suspended', pu.turnDeadline === null);
+  check(
+    'pause broadcast with the absent player listed',
+    pu.pauses.length === 1 && pu.pauses[0].playerName === waiterName,
+  );
+  check('the mark survives the game being paused', pu.game.lastMove?.r === 2);
 
   // rejoin -> resume
-  const bob2 = io(URL);
-  const resumeP = waitFor(alice, 'game:update', (u2) => u2.reason === 'resume');
-  const rejoin = await emitAck(bob2, 'room:rejoin', { code, playerId: joined.playerId });
+  const back = io(URL);
+  const resumeP = waitFor(opener, 'game:update', (u2) => u2.reason === 'resume');
+  // The seat's own id will not open it, though every socket in the room has
+  // been sent one — including this one, in the pause broadcast above.
+  check(
+    'a seat cannot be reclaimed with the player id everyone can see',
+    !(await emitAck(back, 'room:rejoin', { code, playerId: pu.pauses[0].playerId })).ok,
+  );
+  const rejoin = await emitAck(back, 'room:rejoin', { code, token: waiterToken });
   check('rejoin ok with game snapshot', rejoin.ok && rejoin.game?.phase === 'playing');
+  // They were away for none of it, but somebody arriving to watch would have
+  // been — the snapshot has to say where play last was either way.
+  check(
+    'the snapshot says where play last was',
+    rejoin.game?.lastMove?.r === 2 && rejoin.game?.lastMove?.seat === openerSeat,
+  );
   const ru = await resumeP;
   check('resume clears pauses', ru.pauses.length === 0);
-  check('turn timer restarted', typeof ru.turnDeadline === 'number');
 
-  // bob (rejoined socket) can move
-  upd = waitFor(alice, 'game:update', (u2) => u2.reason === 'move');
-  check('bob tap ok after rejoin', (await emitAck(bob2, 'game:move', { r: 0, c: 0 })).ok);
+  // the rejoined socket can move
+  upd = waitFor(opener, 'game:update', (u2) => u2.reason === 'move');
+  check('tap ok after rejoin', (await emitAck(back, 'game:move', { r: 0, c: 0 })).ok);
   u = await upd;
-  check('bob corner explosion', u.move.steps.length >= 1 && u.game.grid[0][1].owner === 1);
+  check('corner explosion', u.move.steps.length >= 1 && u.game.grid[0][1].owner === waiterSeat);
 
-  // explicit leave -> immediate abandon -> alice wins
-  const abandonP = waitFor(alice, 'game:update', (u2) => u2.reason === 'abandon');
-  bob2.emit('room:leave');
+  // explicit leave -> immediate abandon -> the opener wins
+  const abandonP = waitFor(opener, 'game:update', (u2) => u2.reason === 'abandon');
+  back.emit('room:leave');
   const au = await abandonP;
-  check('bob abandoned on leave', au.game.players[1].status === 'abandoned');
-  check('alice wins', au.game.phase === 'ended' && au.game.winner === 0);
+  check('abandoned on leave', au.game.players[waiterSeat].status === 'abandoned');
+  check('opener wins', au.game.phase === 'ended' && au.game.winner === openerSeat);
+  // And there is no walking back in afterwards. The board has not moved on —
+  // nothing can move on a finished game — so the only thing standing between a
+  // player and their old seat is that they chose to give it up.
+  check(
+    'walking out is not something a rejoin can undo',
+    !(await emitAck(back, 'room:rejoin', { code, token: waiterToken })).ok,
+  );
 
-  alice.disconnect();
-  bob2.disconnect();
+  opener.disconnect();
+  back.disconnect();
+
+  await lobbyHoldChecks();
+  await clockChecks();
+  await freePassChecks();
+  await staleGraceChecks();
+
   console.log(failures === 0 ? '\nE2E PASSED' : `\n${failures} FAILURES`);
   process.exit(failures === 0 ? 0 : 1);
+}
+
+/**
+ * A host whose connection drops is nearly always refreshing the page, and the
+ * room would go with them — so their seat waits. Nobody else's does.
+ */
+async function lobbyHoldChecks() {
+  console.log('\n  ..  lobby reconnects');
+  const host = io(URL);
+  const made = await emitAck(host, 'room:create', { name: 'Hosty' });
+  const code: string = made.code;
+  const hostId: string = made.playerId;
+  const hostToken: string = made.token;
+
+  // Alone in the room, so there is nobody else keeping it open: if the seat is
+  // not held, the room is gone before the page has finished reloading.
+  host.disconnect();
+  await sleep(300);
+  const back1 = io(URL);
+  const r1 = await emitAck(back1, 'room:rejoin', { code, token: hostToken });
+  check('a solo host can refresh without losing the room', r1.ok);
+  check(
+    'and comes back to the same seat',
+    r1.ok && r1.room.players.length === 1 && r1.room.players[0].color === 0,
+  );
+  check('still holding the room', r1.ok && r1.room.hostId === hostId);
+
+  const guest = io(URL);
+  check('guest joined', (await emitAck(guest, 'room:join', { code, name: 'Guest' })).ok);
+
+  const wentAway = waitFor(guest, 'room:update', (v) => !v.players[0].connected);
+  back1.disconnect();
+  const away = await wentAway;
+  check('the others see the seat kept, not emptied', away.players.length === 2);
+  check('and the host badge stays put', away.hostId === hostId);
+
+  const cameBack = waitFor(guest, 'room:update', (v) => v.players[0].connected);
+  const back2 = io(URL);
+  check('host rejoins', (await emitAck(back2, 'room:rejoin', { code, token: hostToken })).ok);
+  const home = await cameBack;
+  check('the room they left is the room they get back', home.hostId === hostId);
+
+  // Nothing above should have made leaving any slower.
+  const left = waitFor(back2, 'room:update', (v) => v.players.length === 1);
+  guest.emit('room:leave');
+  await left;
+  check('leaving on purpose still frees the seat at once', true);
+
+  // Only the host's seat is worth keeping. Nothing of the room lives in
+  // anyone else's, so theirs goes the moment they do.
+  const two = io(URL);
+  const twoJoin = await emitAck(two, 'room:join', { code, name: 'Two' });
+  const seatGone = waitFor(back2, 'room:update', (v) => v.players.length === 1);
+  two.disconnect();
+  await seatGone;
+  check('a player who drops leaves no seat behind', true);
+  const stale = io(URL);
+  check(
+    'and has nothing to come back to',
+    !(await emitAck(stale, 'room:rejoin', { code, token: twoJoin.token })).ok,
+  );
+
+  // The room the host held on to is still a room that plays.
+  const three = io(URL);
+  await emitAck(three, 'room:join', { code, name: 'Three' });
+  const startedP = waitFor(back2, 'game:started');
+  check('the game starts', (await emitAck(back2, 'game:start')).ok);
+  const gs = await startedP;
+  check('with both players dealt in', gs.game.players.length === 2);
+
+  for (const s of [back2, two, three, stale]) s.disconnect();
+}
+
+/**
+ * The clock. Handed to whoever is on turn, frozen the moment the turn ends, and
+ * held off entirely while nobody can move — through the opening draw, and while
+ * the game waits on somebody who dropped.
+ */
+async function clockChecks() {
+  console.log('\n  ..  time controls');
+  const host = io(URL);
+  const made = await emitAck(host, 'room:create', { name: 'Tick' });
+  const code: string = made.code;
+
+  const guest = io(URL);
+  const guestJoin = await emitAck(guest, 'room:join', { code, name: 'Tock' });
+
+  // Only the host sets it, and only to something that exists.
+  check('a player cannot set the clock', !(await emitAck(guest, 'room:timeControl', { id: '3+0' })).ok);
+  check('a made-up control is refused', !(await emitAck(host, 'room:timeControl', { id: '9+9' })).ok);
+
+  // 5 minutes with 5 seconds a move: an increment big enough to see a fast
+  // move leave the mover better off than they started.
+  const seen = waitFor(guest, 'room:update', (v) => v.timeControlId === '5+5');
+  check('the host sets the clock', (await emitAck(host, 'room:timeControl', { id: '5+5' })).ok);
+  await seen;
+  check('everyone in the lobby is told which clock', true);
+  check('and turning it off again works', (await emitAck(host, 'room:timeControl', { id: null })).ok);
+  await emitAck(host, 'room:timeControl', { id: '5+5' });
+
+  const startedP = Promise.all([waitFor(host, 'game:started'), waitFor(guest, 'game:started')]);
+  check('a timed game starts', (await emitAck(host, 'game:start')).ok);
+  const [gs] = await startedP;
+  const clock = gs.game.clock;
+  check('both clocks are set to the control', clock?.remaining.every((m: number) => m === 300_000));
+  check('the opener holds the clock', clock.running === gs.game.currentTurn);
+  // Nobody can play through the wheel, so nobody pays for it either.
+  check(
+    'but it does not start until the draw is over',
+    clock.startsIn > REVEAL_TOTAL_MS - 500 && clock.startsIn <= REVEAL_TOTAL_MS,
+    `${clock.startsIn}ms`,
+  );
+
+  const opener = gs.game.currentTurn === 0 ? host : guest;
+  const waiter = gs.game.currentTurn === 0 ? guest : host;
+  const openerSeat: number = gs.game.currentTurn;
+  const waiterSeat = 1 - openerSeat;
+
+  // Past the draw, and a second of thinking on top of it.
+  await sleep(REVEAL_TOTAL_MS + 1000);
+
+  let upd = waitFor(waiter, 'game:update', (u) => u.reason === 'move');
+  check('the opener places', (await emitAck(opener, 'game:move', { r: 2, c: 2 })).ok);
+  let u = await upd;
+  const afterMove = u.game.clock;
+  check('their thinking time came off', afterMove.remaining[openerSeat] < 300_000 + 5_000);
+  check(
+    'and the move bought its increment back',
+    afterMove.remaining[openerSeat] > 300_000 + 3_000,
+    `${afterMove.remaining[openerSeat]}ms`,
+  );
+  check('the turn hands the clock straight on', afterMove.running === waiterSeat);
+  check('with nothing left to wait for', afterMove.startsIn === 0);
+  // Never their turn, so never a millisecond spent.
+  check('and untouched time on it', afterMove.remaining[waiterSeat] >= 299_990);
+
+  // A turn spent thinking is a turn paid for.
+  await sleep(1500);
+  upd = waitFor(opener, 'game:update', (u2) => u2.reason === 'move');
+  check('the waiter places', (await emitAck(waiter, 'game:move', { r: 0, c: 0 })).ok);
+  u = await upd;
+  check(
+    'a turn spent thinking costs time',
+    u.game.clock.remaining[waiterSeat] < 304_000,
+    `${u.game.clock.remaining[waiterSeat]}ms`,
+  );
+
+  // Nobody may move while the game waits on a player who dropped, so nobody's
+  // clock may run either — least of all the one whose turn is being held up.
+  const onTurn: number = u.game.currentTurn;
+  const watcher = onTurn === openerSeat ? opener : waiter;
+  const dropperSeat = 1 - onTurn;
+  const dropper = onTurn === openerSeat ? waiter : opener;
+  const pauseP = waitFor(watcher, 'game:update', (u2) => u2.reason === 'pause');
+  dropper.disconnect();
+  const pu = await pauseP;
+  check('a drop stops the clock dead', pu.game.clock.running === null);
+  const frozen: number = pu.game.clock.remaining[onTurn];
+
+  // How long the game is held up for the player who dropped.
+  const WAIT_MS = 1200;
+  await sleep(WAIT_MS);
+  const back = io(URL);
+  const resumeP = waitFor(watcher, 'game:update', (u2) => u2.reason === 'resume');
+  const rejoin = await emitAck(back, 'room:rejoin', {
+    code,
+    token: dropperSeat === 0 ? made.token : guestJoin.token,
+  });
+  check('the dropped player comes back', rejoin.ok);
+  const ru = await resumeP;
+  check('the clock goes back to whoever is on turn', ru.game.clock.running === onTurn);
+  // Not to the millisecond, which this used to ask for and so failed about one
+  // run in three. What goes out on the wire is true as of the moment it is sent,
+  // so handing the clock back to the seat on turn and then getting the update
+  // out of the door is itself a millisecond or two of real time — and it is
+  // right that it comes off. What must not have been charged is the wait, which
+  // is a thousand times longer and is what the check is really about.
+  const spent = frozen - ru.game.clock.remaining[onTurn];
+  check(
+    'and the wait was not charged to them',
+    spent >= 0 && spent < 100,
+    `${spent}ms of the ${WAIT_MS}ms wait`,
+  );
+
+  for (const s of [host, guest, back]) s.disconnect();
+}
+
+/**
+ * A seat given up is given up. Leaving on your own turn hands it to the next
+ * player, and so does dropping out once the room has stopped waiting for you —
+ * so a seat that could be walked out of and straight back into would be a way
+ * of passing a turn, free and as often as you liked. Coming back from a grace
+ * period that simply ran out is a different thing, and still works.
+ */
+async function freePassChecks() {
+  console.log('\n  ..  giving a seat up');
+  const socks = [io(URL), io(URL), io(URL), io(URL)];
+  const made = await emitAck(socks[0], 'room:create', { name: 'One' });
+  const code: string = made.code;
+  const tokens = [made.token];
+  for (let i = 1; i < 4; i++) {
+    tokens.push((await emitAck(socks[i], 'room:join', { code, name: `P${i + 1}` })).token);
+  }
+
+  const startedP = waitFor(socks[0], 'game:started');
+  await emitAck(socks[0], 'game:start');
+  let game = (await startedP).game;
+  // Seats are handed out in the order people arrived, so socks[i] holds seat i.
+  const other = (seat: number) => socks[(seat + 1) % 4];
+
+  for (let i = 0; i < 4; i++) {
+    const seat: number = game.currentTurn;
+    const upd = waitFor(other(seat), 'game:update', (u) => u.reason === 'move');
+    await emitAck(socks[seat], 'game:move', quietMove(game, seat));
+    game = (await upd).game;
+  }
+  check('four opening circles are down', game.phase === 'playing');
+
+  // --- walking out on your own turn ---
+  const leaver: number = game.currentTurn;
+  const leftP = waitFor(other(leaver), 'game:update', (u) => u.reason === 'abandon');
+  socks[leaver].emit('room:leave');
+  game = (await leftP).game;
+  check('leaving on your turn hands it straight on', game.currentTurn !== leaver);
+  check('and greys the seat', game.players[leaver].status === 'abandoned');
+  const backA = io(URL);
+  const refusedA = await emitAck(backA, 'room:rejoin', { code, token: tokens[leaver] });
+  check('there is no coming back from it, board unmoved or not', !refusedA.ok, refusedA.error);
+
+  // --- dropping out when the room has already had its one wait for you ---
+  let dropper: number = game.currentTurn;
+  while (dropper === leaver) {
+    const upd = waitFor(other(game.currentTurn), 'game:update', (u) => u.reason === 'move');
+    await emitAck(socks[game.currentTurn], 'game:move', quietMove(game, game.currentTurn));
+    game = (await upd).game;
+    dropper = game.currentTurn;
+  }
+
+  const pauseP = waitFor(other(dropper), 'game:update', (u) => u.reason === 'pause');
+  socks[dropper].disconnect();
+  await pauseP;
+  const backB = io(URL);
+  const first = await emitAck(backB, 'room:rejoin', { code, token: tokens[dropper] });
+  check('a first drop is waited for, and the turn is still theirs', first.ok && first.game.currentTurn === dropper);
+
+  // Their one wait is spent, so this time nobody holds the turn for them.
+  const goneP = waitFor(other(dropper), 'game:update', (u) => u.reason === 'abandon');
+  backB.disconnect();
+  game = (await goneP).game;
+  check('a second drop is not waited for', game.currentTurn !== dropper);
+  const backC = io(URL);
+  const refusedB = await emitAck(backC, 'room:rejoin', { code, token: tokens[dropper] });
+  check('and that seat cannot be reclaimed either', !refusedB.ok, refusedB.error);
+  check('the game carried on without either of them', game.phase === 'playing');
+
+  for (const s of [...socks, backA, backB, backC]) s.disconnect();
+}
+
+/**
+ * A reconnect grace belongs to the game that opened it. Going back to the lobby
+ * must take it with it — a timer left running would hold the next game up for
+ * somebody who is not in it, refusing every move with nothing on screen to say
+ * why.
+ */
+async function staleGraceChecks() {
+  console.log('\n  ..  a grace period outliving its game');
+  // The host has to still be sitting there when the game ends, which means
+  // being knocked out of it rather than walking away. That needs somebody else
+  // to open, and who opens is drawn — so this deals until the draw suits.
+  for (let attempt = 1; ; attempt++) {
+    if (attempt > 10) throw new Error('never drew a game the host did not open');
+    const host = io(URL);
+    const bea = io(URL);
+    const cal = io(URL);
+    const made = await emitAck(host, 'room:create', { name: 'Hostile' });
+    const code: string = made.code;
+    await emitAck(bea, 'room:join', { code, name: 'Bea' });
+    const calJoin = await emitAck(cal, 'room:join', { code, name: 'Cal' });
+
+    const startedP = waitFor(host, 'game:started');
+    await emitAck(host, 'game:start');
+    let game = (await startedP).game;
+    const socks = [host, bea, cal];
+    const opener: number = game.currentTurn;
+    if (opener === 0) {
+      for (const s of socks) s.disconnect();
+      continue; // the host opens; deal again
+    }
+
+    // The opener starts next to the host and takes their circle on the first
+    // tap of the game; the third player opens in the far corner, out of reach.
+    const third = [0, 1, 2].find((s) => s !== 0 && s !== opener)!;
+    const spot: Record<number, { r: number; c: number }> = {
+      [opener]: { r: 0, c: 1 },
+      0: { r: 0, c: 0 },
+      [third]: { r: 6, c: 6 },
+    };
+    for (let i = 0; i < 3; i++) {
+      const seat: number = game.currentTurn;
+      const upd = waitFor(socks[(seat + 1) % 3], 'game:update', (u) => u.reason === 'move');
+      await emitAck(socks[seat], 'game:move', spot[seat]);
+      game = (await upd).game;
+    }
+    const hitP = waitFor(socks[third], 'game:update', (u) => u.reason === 'move');
+    await emitAck(socks[opener], 'game:move', { r: 0, c: 1 });
+    game = (await hitP).game;
+    if (game.players[0].status !== 'eliminated') {
+      for (const s of socks) s.disconnect();
+      continue;
+    }
+    check('the host is knocked out but still sitting there', true);
+
+    // The third player's phone sleeps: their 60s grace opens.
+    const pauseP = waitFor(host, 'game:update', (u) => u.reason === 'pause');
+    socks[third].disconnect();
+    await pauseP;
+    // The last player standing quits, which leaves the sleeping one the winner.
+    const endP = waitFor(host, 'game:update', (u) => u.game.phase === 'ended');
+    socks[opener].emit('room:leave');
+    game = (await endP).game;
+    check('the game ends on somebody still inside their grace period', game.winner === third);
+
+    // The host takes everyone back to the lobby, and the grace goes with it.
+    const lobbyP = waitFor(host, 'room:update', (v) => v.status === 'lobby');
+    host.emit('game:playAgain');
+    await lobbyP;
+
+    const dee = io(URL);
+    check('a newcomer takes the free seat', (await emitAck(dee, 'room:join', { code, name: 'Dee' })).ok);
+    const nextP = waitFor(dee, 'game:started');
+    check('and the host starts a fresh game', (await emitAck(host, 'game:start')).ok);
+    const next = (await nextP).game;
+    check('which nobody is waiting on', next.players.length === 2 && next.phase === 'placement');
+
+    const onTurn: number = next.currentTurn;
+    const mover = onTurn === 0 ? host : dee;
+    const played = await emitAck(mover, 'game:move', { r: 2, c: 2 });
+    check('and which can actually be played', played.ok, played.error ?? '');
+
+    for (const s of [...socks, dee]) s.disconnect();
+    return;
+  }
 }
 
 main().catch((err) => {

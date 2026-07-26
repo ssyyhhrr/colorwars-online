@@ -1,4 +1,11 @@
-import type { Cell, CellUpdate, ExplosionStep, GamePlayer, GameState } from './types';
+import type {
+  Cell,
+  CellUpdate,
+  ExplodedCell,
+  ExplosionStep,
+  GamePlayer,
+  GameState,
+} from './types';
 
 export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 8;
@@ -10,19 +17,38 @@ export function gridSizeFor(playerCount: number): number {
   return 11;
 }
 
-export function createGame(players: { id: string; name: string }[]): GameState {
+/**
+ * `firstTurn` is drawn at random by default, so hosting a room is not worth a
+ * free first move. Pass it explicitly to make a game reproducible.
+ */
+export function createGame(
+  players: { id: string; name: string; color: number }[],
+  firstTurn: number = Math.floor(Math.random() * players.length),
+): GameState {
   const size = gridSizeFor(players.length);
   return {
     size,
     grid: Array.from({ length: size }, () =>
       Array.from({ length: size }, (): Cell => ({ owner: null, dots: 0 })),
     ),
+    // Colours come from the lobby and are fixed for the game: shuffling seats
+    // must not shuffle who is which colour.
     players: players.map(
-      (p): GamePlayer => ({ id: p.id, name: p.name, status: 'active', hasPlaced: false }),
+      (p): GamePlayer => ({
+        id: p.id,
+        name: p.name,
+        status: 'active',
+        hasPlaced: false,
+        color: p.color,
+      }),
     ),
-    currentTurn: 0,
+    currentTurn: Math.min(Math.max(firstTurn, 0), Math.max(players.length - 1, 0)),
     phase: 'placement',
     winner: null,
+    // Untimed unless the room hands it a clock: the game rules know nothing
+    // about time, they only carry it from seat to seat.
+    clock: null,
+    lastMove: null,
   };
 }
 
@@ -49,6 +75,18 @@ const DIRS = [
 // terminate (dots drain off the board edges) but a bug shouldn't hang the server.
 const MAX_CHAIN = 20000;
 
+/**
+ * A ceiling on how many times over one circle may burst. Multiple bursts feed
+ * each other, so the count compounds from wave to wave — a fuzz over four
+ * thousand games peaked near 6e8. That is harmless in itself, but left
+ * unbounded it would eventually pass the point where whole numbers stop being
+ * exact. This is a guard rail rather than a rule: reaching it means the board
+ * is long since saturated and the chain is about to end anyway.
+ */
+const MAX_TIMES = 2 ** 40;
+
+const key = (r: number, c: number) => `${r},${c}`;
+
 export function applyMove(state: GameState, playerIndex: number, r: number, c: number): MoveOutcome {
   if (state.phase === 'ended') return { ok: false, error: 'The game is over' };
   if (playerIndex !== state.currentTurn) return { ok: false, error: 'Not your turn' };
@@ -65,6 +103,7 @@ export function applyMove(state: GameState, playerIndex: number, r: number, c: n
     cell.dots = 3;
     player.hasPlaced = true;
     const tap: CellUpdate = { r, c, dots: 3, owner: playerIndex };
+    state.lastMove = { r, c, seat: playerIndex };
     advancePlacement(state);
     return { ok: true, tap, steps: [] };
   }
@@ -72,6 +111,9 @@ export function applyMove(state: GameState, playerIndex: number, r: number, c: n
   if (cell.owner !== playerIndex) return { ok: false, error: 'Tap one of your own circles' };
   cell.dots += 1;
   const tap: CellUpdate = { r, c, dots: cell.dots, owner: playerIndex };
+  // Where they tapped, not what it did. A chain can travel right across the
+  // board, and the square it started from is the one that gets lost.
+  state.lastMove = { r, c, seat: playerIndex };
   const steps: ExplosionStep[] = [];
   if (cell.dots >= 4) explodeChain(state, r, c, playerIndex, steps);
   updateEliminations(state);
@@ -79,6 +121,19 @@ export function applyMove(state: GameState, playerIndex: number, r: number, c: n
   return { ok: true, tap, steps };
 }
 
+/**
+ * Resolves the chain a wave at a time. Everything at four dots goes off
+ * together, and only what those blasts land on can go off in the wave after —
+ * so a circle is never set off by one bursting beside it at the very same
+ * moment. Two adjacent circles firing together each empty and then each throw
+ * a dot into the other, leaving both on one dot.
+ *
+ * A square is queued to go off once for every dot that lands on it while it is
+ * already full enough to burst. A circle on three struck from two sides at the
+ * same moment therefore bursts twice, throwing two dots at each neighbour
+ * rather than one. Its count still stops at four on the board — the extra is
+ * only ever visible in what comes back out of it.
+ */
 function explodeChain(
   state: GameState,
   startR: number,
@@ -86,30 +141,61 @@ function explodeChain(
   byPlayer: number,
   steps: ExplosionStep[],
 ): void {
-  const queue: [number, number][] = [[startR, startC]];
+  let firing: ExplodedCell[] = [{ r: startR, c: startC, times: 1 }];
   let guard = 0;
-  while (queue.length > 0 && guard++ < MAX_CHAIN) {
-    const [r, c] = queue.shift()!;
-    const cell = state.grid[r][c];
-    if (cell.dots < 4) continue; // already exploded via an earlier queue entry
-    cell.dots = 0;
-    cell.owner = null;
-    const step: ExplosionStep = {
-      exploded: { r, c },
-      updates: [{ r, c, dots: 0, owner: null }],
-    };
-    for (const [dr, dc] of DIRS) {
-      const nr = r + dr;
-      const nc = c + dc;
-      if (nr < 0 || nc < 0 || nr >= state.size || nc >= state.size) continue;
-      const n = state.grid[nr][nc];
-      n.dots += 1;
-      n.owner = byPlayer;
-      step.updates.push({ r: nr, c: nc, dots: n.dots, owner: byPlayer });
-      if (n.dots >= 4) queue.push([nr, nc]);
+  while (firing.length > 0 && guard++ < MAX_CHAIN) {
+    // Empty the whole wave before any of it delivers, so the order circles are
+    // visited in cannot change the result.
+    for (const { r, c } of firing) {
+      const cell = state.grid[r][c];
+      cell.dots = 0;
+      cell.owner = null;
     }
-    steps.push(step);
+
+    // One entry per square, holding its state after everything has landed —
+    // a square reached from two sides at once must not be reported twice.
+    const touched = new Map<string, CellUpdate>();
+    const note = (r: number, c: number) => {
+      const cell = state.grid[r][c];
+      touched.set(key(r, c), { r, c, dots: cell.dots, owner: cell.owner });
+    };
+    for (const { r, c } of firing) note(r, c);
+
+    // Total the wave's deliveries before applying any of them: how often a
+    // square goes off depends on how many dots reach it altogether, so a
+    // square struck from two sides has to count both before it can be decided.
+    const incoming = new Map<string, { r: number; c: number; dots: number }>();
+    for (const { r, c, times } of firing) {
+      for (const [dr, dc] of DIRS) {
+        const nr = r + dr;
+        const nc = c + dc;
+        if (nr < 0 || nc < 0 || nr >= state.size || nc >= state.size) continue;
+        const at = incoming.get(key(nr, nc)) ?? { r: nr, c: nc, dots: 0 };
+        at.dots += times;
+        incoming.set(key(nr, nc), at);
+      }
+    }
+
+    // Only a square this wave landed on can have reached four; everything else
+    // is untouched and was already below it.
+    const next: ExplodedCell[] = [];
+    for (const { r, c, dots } of incoming.values()) {
+      const cell = state.grid[r][c];
+      const before = cell.dots;
+      // Arrivals up to this one leave the square short of four; this one fills
+      // it, and every arrival after finds it burstable already.
+      const fills = Math.max(1, 4 - before);
+      const times = Math.min(Math.max(0, dots - fills + 1), MAX_TIMES);
+      cell.dots = Math.min(before + dots, 4);
+      cell.owner = byPlayer;
+      note(r, c);
+      if (times > 0) next.push({ r, c, times });
+    }
+
+    steps.push({ exploded: firing, updates: [...touched.values()] });
     if (!opponentCellsRemain(state, byPlayer)) break; // board conquered, stop the chain
+
+    firing = next;
   }
 }
 
@@ -123,8 +209,12 @@ function opponentCellsRemain(state: GameState, byPlayer: number): boolean {
 }
 
 function advancePlacement(state: GameState): void {
-  // Placement is a single forward pass over the seats.
-  for (let idx = state.currentTurn + 1; idx < state.players.length; idx++) {
+  // One pass over the seats, wrapping round — placement can begin anywhere now
+  // that the first turn is drawn at random, and the seats before the starter
+  // must get their go rather than being left out.
+  const n = state.players.length;
+  for (let i = 1; i <= n; i++) {
+    const idx = (state.currentTurn + i) % n;
     const p = state.players[idx];
     if (p.status === 'active' && !p.hasPlaced) {
       state.currentTurn = idx;
@@ -135,8 +225,8 @@ function advancePlacement(state: GameState): void {
   for (const p of state.players) {
     if (p.status === 'active' && !p.hasPlaced) p.status = 'eliminated';
   }
-  const first = state.players.findIndex((p) => p.status === 'active');
-  if (first >= 0) state.currentTurn = first;
+  // Carrying on round the table hands play back to whoever placed first.
+  advanceTurn(state);
   checkWinner(state);
 }
 
@@ -184,16 +274,6 @@ function checkWinner(state: GameState): void {
   }
 }
 
-/** Current player ran out of time: forfeit the placement / skip the turn. */
-export function skipTurn(state: GameState): void {
-  if (state.phase === 'ended') return;
-  if (state.phase === 'placement') {
-    advancePlacement(state);
-  } else {
-    advanceTurn(state);
-  }
-}
-
 /** Player left or timed out reconnecting: circles go grey but stay capturable. */
 export function abandonPlayer(state: GameState, playerIndex: number): void {
   const p = state.players[playerIndex];
@@ -207,6 +287,23 @@ export function abandonPlayer(state: GameState, playerIndex: number): void {
     }
   }
   updateEliminations(state);
+}
+
+/**
+ * They dropped out, but they are back before anybody moved, so the board is
+ * exactly as they left it — put them back in. Only reverses an abandonment: a
+ * player knocked out for having no circles left stays knocked out, and a game
+ * that has already been decided stays decided.
+ */
+export function restorePlayer(state: GameState, playerIndex: number): boolean {
+  const p = state.players[playerIndex];
+  if (!p || state.phase === 'ended' || p.status !== 'abandoned') return false;
+  // Placement closed without them: they hold no circles and can never place
+  // one now, so an "active" seat here would be one nobody can ever move for.
+  if (state.phase === 'playing' && !p.hasPlaced) return false;
+  p.status = 'active';
+  updateEliminations(state);
+  return true;
 }
 
 export function seatOf(state: GameState, playerId: string): number {
