@@ -15,20 +15,28 @@
     <!-- Discord tints an embed's left edge with this. -->
     <meta name="theme-color" content="#f2756a" />
 
-    <!-- Link previews. These have to be static: the crawlers that read them do
-         not run JavaScript, so nothing React sets at runtime is ever seen. -->
+    <!-- Link previews. Written into the page rather than set at runtime: the
+         crawlers that read them do not run JavaScript, so nothing React does is
+         ever seen. -->
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Color Wars Online" />
+    <!-- No og:site_name: Discord prints it small above the title, and with the
+         name of the game in both it simply said the name of the game twice.
+         A link carrying a room code has something of its own to put there, and
+         gets one spliced in above the tag below on the way out — see
+         `server/preview.ts`, which finds the spot by matching it word for word. -->
     <meta property="og:title" content="Color Wars Online" />
     <meta
       property="og:description"
       content="Fill your circles, set off chain reactions, and take over the whole board."
     />
-    <meta property="og:image" content="/og.png" />
+    <meta property="og:image" content="/og-board.png" />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="A coral circle holding three white dots" />
+    <meta
+      property="og:image:alt"
+      content="A close crop of a Color Wars board part-way through a four-player game"
+    />
     <!-- Without this the image is shown as a small thumbnail rather than a card. -->
     <meta name="twitter:card" content="summary_large_image" />
   </head>

@@ -12,6 +12,7 @@ import {
 } from '../shared/game';
 import { timeControlById } from '../shared/timeControls';
 import { REVEAL_TOTAL_MS, moveShowMs } from '../shared/timing';
+import type { RoomFacts } from './preview';
 import type {
   GameStarted,
   GameState,
@@ -116,6 +117,30 @@ interface Room {
 }
 
 const rooms = new Map<string, Room>();
+
+/**
+ * Who is holding this room open, for the link preview built when somebody
+ * pastes its address into a chat. Null when there is no such room, so a link to
+ * a table that has since closed falls back to describing the game rather than
+ * promising one that is not there.
+ *
+ * The code comes back off the room rather than out of the caller's hands, so
+ * nothing the caller was given can reach the page it goes into.
+ *
+ * This does answer whether a given code is live, to anyone who asks often
+ * enough. Joining already answers the same question and answers it faster, so
+ * there is nothing here that was not already out in the open.
+ */
+export function roomFacts(rawCode: unknown): RoomFacts | null {
+  const code = typeof rawCode === 'string' ? rawCode.trim().toUpperCase() : '';
+  const room = rooms.get(code);
+  if (!room) return null;
+  const host = room.players.find((p) => p.id === room.hostId);
+  // A room in the moment between its host leaving and the badge being handed
+  // on. Nobody to name, so say nothing.
+  if (!host) return null;
+  return { code: room.code, hostName: host.name, started: room.status !== 'lobby' };
+}
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 

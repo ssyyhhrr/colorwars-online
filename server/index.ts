@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { Server } from 'socket.io';
 import { DEFAULT_PORT, listenWithFallback } from './port';
-import { registerHandlers } from './rooms';
+import { ANCHOR, hasAnchor, roomLineFor, withRoomLine } from './preview';
+import { registerHandlers, roomFacts } from './rooms';
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -17,8 +18,33 @@ io.on('connection', (socket) => registerHandlers(io, socket));
 
 const clientDist = path.resolve(dirname, '../client/dist');
 if (fs.existsSync(clientDist)) {
+  const indexPath = path.join(clientDist, 'index.html');
+  // Read once. The page is only rebuilt by a build, and a build is followed by
+  // a restart — the same lifetime the static handler below assumes.
+  const indexHtml = fs.readFileSync(indexPath, 'utf8');
+  if (!hasAnchor(indexHtml)) {
+    console.warn(`index.html no longer contains \`${ANCHOR}\` — links to a room will not name it.`);
+  }
+
+  /**
+   * A link to a room, being fetched by whatever is about to draw a preview of
+   * it. Ahead of the static handler, which would otherwise answer `/` with the
+   * page exactly as it was built.
+   *
+   * Everything else — the app itself, every asset, a link to the game with no
+   * room on it — falls straight through to the file on disk.
+   */
+  app.get(['/', '/index.html'], (req, res, next) => {
+    const room = roomFacts(req.query.room);
+    if (!room) return next();
+    // What this says stops being true when the room does, which could be in a
+    // few minutes. Nothing in front of us should be keeping a copy.
+    res.set('Cache-Control', 'no-store');
+    res.type('html').send(withRoomLine(indexHtml, roomLineFor(room)));
+  });
+
   app.use(express.static(clientDist));
-  app.get('*', (_req, res) => res.sendFile(path.join(clientDist, 'index.html')));
+  app.get('*', (_req, res) => res.sendFile(indexPath));
 } else {
   app.get('/', (_req, res) =>
     res
