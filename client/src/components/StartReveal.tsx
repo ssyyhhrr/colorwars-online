@@ -104,7 +104,7 @@ export default function StartReveal({
   }, [target, landing, reduced, onDone]);
 
   return (
-    <div className="overlay clear reveal-overlay">
+    <div className="overlay clear page reveal-overlay">
       <div className="overlay-card reveal-card">
         <p className="reveal-label">{settled ? 'Goes first' : 'Spinning…'}</p>
 

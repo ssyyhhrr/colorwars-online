@@ -37,10 +37,22 @@ textarea {
 .app {
   /* One definition of how wide the board is. It lives up here because the row
      above the board is a sibling of the board's own column, and has to line up
-     with its edges. The last term is this element's own padding: without it the
-     value can exceed the space available, and the board — a flex item — quietly
-     shrinks to fit while the row above, sized on the cross axis, does not. */
-  --board: min(94vw, 58vh, 620px, calc(100vw - 32px));
+     with its edges.
+
+     Sized in pixels rather than as a share of the viewport, so that browser
+     zoom makes the grid bigger along with everything else on the page. A `vh`
+     term cannot do that: zoom shrinks the viewport in CSS pixels by exactly as
+     much as it enlarges each one, so a board measured in `vh` comes out the
+     same physical size at every zoom level while the badges and names around
+     it grow. The cost is that the page may now be taller than the window —
+     when zoomed, and on a short window even unzoomed — and simply scrolls.
+
+     Width is still a hard fit. Vertical scrolling is a nuisance; a grid you
+     have to scroll sideways to see cannot be played at all. The last term is
+     this element's own padding: without it the value can exceed the space
+     available, and the board — a flex item — quietly shrinks to fit while the
+     row above, sized on the cross axis, does not. */
+  --board: min(620px, 94vw, calc(100vw - 32px));
   min-height: 100%;
   display: flex;
   flex-direction: column;
@@ -1046,7 +1058,7 @@ textarea {
   --pre-ring: max(2px, min(3px, calc(26px / var(--size))));
   display: grid;
   gap: var(--gap);
-  width: var(--board, min(94vw, 58vh, 620px));
+  width: var(--board, min(620px, 94vw));
 }
 
 .cell {
@@ -1324,14 +1336,6 @@ textarea {
   animation: fade 0.25s ease;
 }
 
-/* The finished board is the result — the last blast, who ended up where — so
-   it is left in plain view rather than dimmed. The pause overlay keeps its
-   shade, where the point is that play has stopped and there is nothing to
-   read yet. */
-.overlay.clear {
-  background: none;
-}
-
 /*
  * The end of a game covers the whole window, not just the board, so the room
  * code, the player chips and the footer links are all out of reach and the
@@ -1345,6 +1349,16 @@ textarea {
   border-radius: 0;
   padding: 16px;
   z-index: 60;
+}
+
+/* The finished board is the result — the last blast, who ended up where — so
+   it is left in plain view rather than dimmed. The pause overlay keeps its
+   shade, where the point is that play has stopped and there is nothing to
+   read yet. */
+/* After .overlay.page on purpose: the two set the same property at the same
+   specificity, and an overlay carrying both classes wants no dim. */
+.overlay.clear {
+  background: none;
 }
 
 @keyframes fade {
@@ -1530,11 +1544,6 @@ textarea {
     bottom: -11px;
   }
 
-  /* Redefined on .app rather than .board so the top row narrows with it. */
-  .app {
-    --board: min(96vw, 56vh, calc(100vw - 32px));
-  }
-
   .chip-name {
     max-width: 80px;
   }
@@ -1549,5 +1558,21 @@ textarea {
 
   .modal {
     padding: 18px;
+  }
+}
+
+/* Fit-to-screen sizing, for phones only. Redefined on .app rather than .board
+   so the top row narrows with it.
+
+   The `pointer: coarse` half is load-bearing and is not about touch targets: a
+   width breakpoint is also a zoom breakpoint, since 400% zoom on a 1920 screen
+   yields a 480px-wide viewport. Without it a heavily zoomed desktop would fall
+   in here and have `56vh` put the cap straight back, exactly at the zoom level
+   the change is meant to serve. A phone genuinely does want to fit — it cannot
+   zoom the layout, only pinch the visual viewport, and in landscape a
+   width-sized board would be twice the height of the screen. */
+@media (max-width: 480px) and (pointer: coarse) {
+  .app {
+    --board: min(96vw, 56vh, calc(100vw - 32px));
   }
 }
