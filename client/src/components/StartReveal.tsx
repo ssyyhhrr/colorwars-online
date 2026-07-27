@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { colorFor } from '../../../shared/colors';
-import { REVEAL_HOLD_MS, REVEAL_SPIN_MS, REVEAL_TOTAL_MS } from '../../../shared/timing';
+import { REVEAL_SPIN_MS, REVEAL_TOTAL_MS } from '../../../shared/timing';
 import type { GameState } from '../../../shared/types';
 
 const R = 100;
@@ -84,24 +84,45 @@ export default function StartReveal({
   const landing = winner * seg + margin + clamped * (seg - 2 * margin);
   const target = TURNS * 360 + POINTER - landing;
 
+  /**
+   * Read through a ref, and deliberately not in the effect's dependency list.
+   *
+   * The draw has to last exactly `REVEAL_TOTAL_MS`, because that is the window
+   * the server holds the opening player's clock over. A callback in the deps
+   * cannot deliver that: the parent passes a fresh closure on every render, so
+   * every unrelated re-render during the draw — a spectator arriving, somebody's
+   * tab dropping, a toast — would tear the timers down and arm them again from
+   * zero, leaving the wheel up after the clock had already started. Kept here
+   * rather than asked of the caller so the component is right whatever it is
+   * handed.
+   */
+  const doneRef = useRef(onDone);
+  doneRef.current = onDone;
+
   useEffect(() => {
+    const finish = () => doneRef.current();
     if (reduced) {
       setSpin(POINTER - landing);
       setSettled(true);
-      const t = setTimeout(onDone, REVEAL_HOLD_MS);
+      // The same window as the spun version, not just its held tail. What
+      // reduced motion asks to be spared is the movement, and the server holds
+      // the clock and refuses moves for the whole of `REVEAL_TOTAL_MS` either
+      // way — ending sooner only buys a stretch where the board says it is your
+      // turn and every tap is refused.
+      const t = setTimeout(finish, REVEAL_TOTAL_MS);
       return () => clearTimeout(t);
     }
     // A frame at zero first, so the browser has a starting value to animate
     // from; setting it during the same paint would jump straight there.
     const start = requestAnimationFrame(() => setSpin(target));
     const land = setTimeout(() => setSettled(true), REVEAL_SPIN_MS);
-    const done = setTimeout(onDone, REVEAL_TOTAL_MS);
+    const done = setTimeout(finish, REVEAL_TOTAL_MS);
     return () => {
       cancelAnimationFrame(start);
       clearTimeout(land);
       clearTimeout(done);
     };
-  }, [target, landing, reduced, onDone]);
+  }, [target, landing, reduced]);
 
   return (
     <div className="overlay clear page reveal-overlay">

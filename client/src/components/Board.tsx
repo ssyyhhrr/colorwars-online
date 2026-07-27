@@ -6,7 +6,7 @@ import { isEnded, placementBlocked } from '../../../shared/game';
 // player tapped it or a chain reached it, and however long the chain runs on.
 // These live in shared because the server holds the next player's clock for
 // exactly as long as the board here makes them wait — see `moveShowMs`.
-import { FLIGHT_MS, SETTLE_MS, SQUARE_UP_MS } from '../../../shared/timing';
+import { FLIGHT_MS, SETTLE_MS, SQUARE_UP_MS, moveShowMs } from '../../../shared/timing';
 import { GREY, colorFor } from '../../../shared/colors';
 import type { MoveEvent } from '../App';
 import { dotPositions, dotStyle } from '../dots';
@@ -161,6 +161,19 @@ export default function Board({
   const announced = useRef(false);
   const lastSeq = useRef(0);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  /**
+   * When the move on screen stops owning the board — the same instant as the
+   * server's `clockHeldUntil`, since both are `moveShowMs` from the same tap.
+   *
+   * Kept because the board can be reset out from under a cascade: any
+   * `game:update` that is not a move clears `moveEvent`, and one arrives
+   * whenever somebody walks out, drops, flags or comes back. The reset has to
+   * take the server's grid at once, but it must not also declare the board free
+   * — the server is still refusing moves over the rest of this window, so
+   * anything let through early is rejected, and a premove spent that way is a
+   * turn that never gets played.
+   */
+  const showUntil = useRef(0);
 
   const settle = (busy: boolean) => {
     settlingRef.current = busy;
@@ -191,6 +204,7 @@ export default function Board({
       // From here the board is this move's, until it has been shown and had its
       // beat. Whatever happens below, nothing waiting on a turn may cut in.
       settle(true);
+      showUntil.current = Date.now() + moveShowMs(move.steps.length);
 
       /**
        * The same beats for everybody, reduced motion included.
@@ -301,7 +315,17 @@ export default function Board({
       setGrid(cloneGrid(game.grid));
       setBursts(NO_BURSTS);
       setLanded(NOWHERE);
-      settle(false);
+      // The board catches up to the server at once, but it comes free only when
+      // the move that was playing would have finished — the rest of that window
+      // still belongs to it as far as the server is concerned. Nothing left to
+      // wait for on an ordinary reset (a game starting, a rejoin, a rematch),
+      // where there was no move on screen and this is simply now.
+      const left = showUntil.current - Date.now();
+      if (left <= 0) {
+        settle(false);
+        return;
+      }
+      timers.current.push(setTimeout(() => settle(false), left));
     }
   }, [moveEvent, game, myIndex]);
 

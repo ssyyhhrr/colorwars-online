@@ -181,22 +181,35 @@ export default function App() {
     toastTimer.current = setTimeout(() => setToast(''), 3500);
   }, []);
 
+  /**
+   * Forget the room this tab was in. Everything about it goes: a view of a room
+   * we are no longer in is a board that will never change again, which is
+   * indistinguishable from a game where nobody is moving.
+   *
+   * Split out of `resetToHome` because arriving through an invite link wants the
+   * same clean slate while keeping the link itself — the code is still where the
+   * visitor is headed, they have only been stopped for a name on the way.
+   */
+  const clearRoomState = useCallback(() => {
+    setRoom(null);
+    setGame(null);
+    setMoveEvent(null);
+    setReveal(null);
+    setPauses([]);
+    setPlayerId('');
+    setSpectating(false);
+    spectatingRef.current = false;
+  }, []);
+
   const resetToHome = useCallback(
     (msg?: string) => {
-      setRoom(null);
-      setGame(null);
-      setMoveEvent(null);
-      setReveal(null);
-      setPauses([]);
-      setPlayerId('');
-      setSpectating(false);
-      spectatingRef.current = false;
+      clearRoomState();
       setInvite(null);
       setScreen('home');
       clearRoomFromUrl();
       if (msg) showToast(msg);
     },
-    [showToast],
+    [clearRoomState, showToast],
   );
 
   /** Enter a room as a watcher: full view of the game, no seat at the table. */
@@ -204,8 +217,10 @@ export default function App() {
     (code: string, note?: string) => {
       socket.emit('room:spectate', { code }, (res: any) => {
         if (!res?.ok) {
-          clearRoomFromUrl();
-          return showToast(res?.error ?? 'Could not watch that game');
+          // There is nothing to watch. Home, rather than a toast over whatever
+          // this tab happened to be showing — which after a sleeping phone is a
+          // board from a room the server has since torn down.
+          return resetToHome(res?.error ?? 'Could not watch that game');
         }
         setPlayerId('');
         setRoom(res.room);
@@ -222,7 +237,7 @@ export default function App() {
         if (note) showToast(note);
       });
     },
-    [showToast],
+    [resetToHome, showToast],
   );
 
   const joinRoom = useCallback(
@@ -258,16 +273,21 @@ export default function App() {
     if (code.length !== 4) return;
     socket.emit('room:lookup', { code }, (res: any) => {
       if (!res?.ok) {
-        clearRoomFromUrl();
-        setInvite(null);
-        return showToast(res?.error ?? 'Room not found');
+        // The code points at nothing, so neither does anything this tab is
+        // still showing of it.
+        return resetToHome(res?.error ?? 'Room not found');
       }
       if (res.status === 'ingame') return spectate(code, 'Game in progress — you are watching');
       const name = savedName();
       if (name) return joinRoom(code, name);
+      // Stop for a name. The old room has to go or it stays on screen behind the
+      // prompt, but the link stays in the address bar: it is where they are
+      // going, and it is what a reload should pick up again.
+      clearRoomState();
+      setScreen('home');
       setInvite(code);
     });
-  }, [joinRoom, spectate, showToast]);
+  }, [joinRoom, spectate, resetToHome, clearRoomState]);
 
   useEffect(() => {
     function onConnect() {
