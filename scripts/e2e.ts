@@ -194,6 +194,14 @@ async function main() {
     'pause broadcast with the absent player listed',
     pu.pauses.length === 1 && pu.pauses[0].playerName === waiterName,
   );
+  // How long is left, not the moment it runs out. A moment would be read against
+  // whatever the receiving machine thinks the time is, and a clock a quarter of
+  // a minute out would show a quarter of the wait missing.
+  check(
+    'and the wait sent as a length of time, near enough the whole minute',
+    pu.pauses[0].remaining > 59_000 && pu.pauses[0].remaining <= 60_000,
+    `${pu.pauses[0].remaining}ms`,
+  );
   check('the mark survives the game being paused', pu.game.lastMove?.r === 2);
 
   // rejoin -> resume
@@ -454,19 +462,39 @@ async function freePassChecks() {
   await emitAck(socks[0], 'game:start');
   let game = (await startedP).game;
   // Seats are handed out in the order people arrived, so socks[i] holds seat i.
-  const other = (seat: number) => socks[(seat + 1) % 4];
+
+  /**
+   * Everything below is read from this one socket, which is watching rather than
+   * playing and so is still here whoever walks out.
+   *
+   * One socket and not whichever happens to be handy: the room's sockets all get
+   * every update, but not at the same instant. A wait that listens on a socket
+   * some earlier update has not reached yet is handed that older update instead
+   * of the one it asked for — and then the state read back is a move behind, the
+   * next seat is asked to play a turn it has already taken, the move is refused
+   * as out of turn, and the count quietly comes up short. On one socket the
+   * updates arrive in order, and each listener goes on before the move that
+   * produces the next one.
+   */
+  const watch = io(URL);
+  await emitAck(watch, 'room:spectate', { code });
 
   for (let i = 0; i < 4; i++) {
     const seat: number = game.currentTurn;
-    const upd = waitFor(other(seat), 'game:update', (u) => u.reason === 'move');
+    const upd = waitFor(watch, 'game:update', (u) => u.reason === 'move');
     await emitAck(socks[seat], 'game:move', quietMove(game, seat));
     game = (await upd).game;
   }
-  check('four opening circles are down', game.phase === 'playing');
+  check(
+    'four opening circles are down',
+    game.phase === 'playing',
+    `phase ${game.phase}, seats ${game.players.map((p: any) => p.status).join('/')}, ` +
+      `placed ${game.players.filter((p: any) => p.hasPlaced).length}`,
+  );
 
   // --- walking out on your own turn ---
   const leaver: number = game.currentTurn;
-  const leftP = waitFor(other(leaver), 'game:update', (u) => u.reason === 'abandon');
+  const leftP = waitFor(watch, 'game:update', (u) => u.reason === 'abandon');
   socks[leaver].emit('room:leave');
   game = (await leftP).game;
   check('leaving on your turn hands it straight on', game.currentTurn !== leaver);
@@ -478,13 +506,13 @@ async function freePassChecks() {
   // --- dropping out when the room has already had its one wait for you ---
   let dropper: number = game.currentTurn;
   while (dropper === leaver) {
-    const upd = waitFor(other(game.currentTurn), 'game:update', (u) => u.reason === 'move');
+    const upd = waitFor(watch, 'game:update', (u) => u.reason === 'move');
     await emitAck(socks[game.currentTurn], 'game:move', quietMove(game, game.currentTurn));
     game = (await upd).game;
     dropper = game.currentTurn;
   }
 
-  const pauseP = waitFor(other(dropper), 'game:update', (u) => u.reason === 'pause');
+  const pauseP = waitFor(watch, 'game:update', (u) => u.reason === 'pause');
   socks[dropper].disconnect();
   await pauseP;
   const backB = io(URL);
@@ -492,7 +520,7 @@ async function freePassChecks() {
   check('a first drop is waited for, and the turn is still theirs', first.ok && first.game.currentTurn === dropper);
 
   // Their one wait is spent, so this time nobody holds the turn for them.
-  const goneP = waitFor(other(dropper), 'game:update', (u) => u.reason === 'abandon');
+  const goneP = waitFor(watch, 'game:update', (u) => u.reason === 'abandon');
   backB.disconnect();
   game = (await goneP).game;
   check('a second drop is not waited for', game.currentTurn !== dropper);
@@ -501,7 +529,7 @@ async function freePassChecks() {
   check('and that seat cannot be reclaimed either', !refusedB.ok, refusedB.error);
   check('the game carried on without either of them', game.phase === 'playing');
 
-  for (const s of [...socks, backA, backB, backC]) s.disconnect();
+  for (const s of [...socks, watch, backA, backB, backC]) s.disconnect();
 }
 
 /**
@@ -543,13 +571,19 @@ async function staleGraceChecks() {
       0: { r: 0, c: 0 },
       [third]: { r: 6, c: 6 },
     };
+    // Read from the host throughout rather than from whichever socket is not
+    // moving. Updates reach the room's sockets at slightly different moments, so
+    // rotating the listener can hand a wait the previous move's update and leave
+    // the state a move behind; the host is here for all of it and takes them in
+    // order. It moves as well, which is no obstacle — a mover is sent the
+    // broadcast the same as everybody else.
     for (let i = 0; i < 3; i++) {
       const seat: number = game.currentTurn;
-      const upd = waitFor(socks[(seat + 1) % 3], 'game:update', (u) => u.reason === 'move');
+      const upd = waitFor(host, 'game:update', (u) => u.reason === 'move');
       await emitAck(socks[seat], 'game:move', spot[seat]);
       game = (await upd).game;
     }
-    const hitP = waitFor(socks[third], 'game:update', (u) => u.reason === 'move');
+    const hitP = waitFor(host, 'game:update', (u) => u.reason === 'move');
     await emitAck(socks[opener], 'game:move', { r: 0, c: 1 });
     game = (await hitP).game;
     if (game.players[0].status !== 'eliminated') {

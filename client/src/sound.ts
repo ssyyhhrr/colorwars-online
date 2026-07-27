@@ -14,15 +14,17 @@
 
 /**
  * The files, served straight out of client/public. Any format the browser can
- * decode will do: WAV because that is what the sources these were picked from
- * hand out, and because a short percussive sound survives being resampled
- * better without an encoder's padding on the front of it.
+ * decode will do — the placeholders are WAV because that is what the sources
+ * they were drawn from hand out, and because a short percussive sound survives
+ * being resampled without an encoder's padding on the front of it. Ogg Vorbis
+ * is decoded everywhere except Safari, where it leaves that one sound silent
+ * and the game otherwise untouched, the same as any file that will not load.
  */
 const FILES = {
   /** A dot going down — every move, whoever played it. */
   move: '/sounds/move.wav',
-  /** One wave of a chain reaction landing. Pitched; see `captureRate`. */
-  capture: '/sounds/capture.wav',
+  /** One wave of a chain reaction landing. Pitched; see `captureVoices`. */
+  capture: '/sounds/pepSound2.ogg',
   /** The board becoming yours. */
   turn: '/sounds/turn.wav',
   /** A clock reaching zero. */
@@ -51,6 +53,8 @@ export type Sound = keyof typeof FILES;
  */
 const LEVEL: Record<Sound, number> = {
   move: 0.5,
+  // A stack of three rather than one note now, but their shares add to exactly
+  // one, so this is still the level of a single sound. See `captureVoices`.
   capture: 0.55,
   turn: 0.45,
   timeout: 0.6,
@@ -83,25 +87,57 @@ export const CAPTURE_GAP_MS = 110;
 export const RESULT_BEAT_MS = 400;
 
 /**
- * How far the capture sound climbs over a chain, in semitones, and how quickly
- * it gets there — half the climb is spent by the third wave, and the rest is
- * approached without ever being reached.
- *
- * Written as a curve rather than a fixed step per wave because a chain here has
- * no length limit. A fixed step either runs out of ladder and flattens off part
- * way through a long cascade, or carries on into a squeak: resampling raises
+ * The capture sound goes up a step for every wave the chain has already been
+ * through, so a reaction crossing the board is heard climbing as well as watched
+ * spreading. A chain here has no length limit, though, and a climb that simply
+ * went up would be a squeak by the deep end of a long one: resampling raises
  * pitch by playing the file faster, so far enough up there is nothing left of a
- * short sound but a click. This way every wave is audibly above the one before
- * it however long the reaction runs, and none of them is ever more than a
- * fourteenth above the first.
+ * short sound but a click.
+ *
+ * So it climbs as a Shepard tone. A wave is not one sound but a stack of them an
+ * octave apart, under a fixed loudness curve — silent at the bottom, silent at
+ * the top, everything in the middle. Each wave slides the whole stack up by
+ * SHEPARD_STEP semitones. The voice climbing off the top fades out as it goes
+ * and a new one fades in underneath to take its place, so after a full octave of
+ * sliding the stack is back exactly where it began, note for note, with nothing
+ * audible having happened at the join.
+ *
+ * Every wave is heard above the one before it, however long the reaction runs,
+ * and it never arrives anywhere: nothing is played more than SHEPARD_VOICES/2
+ * octaves from the file as recorded, and the wave that opens a chain is the file
+ * itself — the stack is phased so its loudest voice sits at the recorded pitch
+ * on wave zero.
  */
-const CLIMB_SEMITONES = 14;
-const CLIMB_HALF_LIFE = 3;
+const SHEPARD_VOICES = 3;
+const SHEPARD_STEP = 2;
 
-/** What to play the capture sound at for the nth wave of a chain, n from 0. */
-export function captureRate(wave: number): number {
-  const semitones = CLIMB_SEMITONES * (1 - 0.5 ** (wave / CLIMB_HALF_LIFE));
-  return 2 ** (semitones / 12);
+/** One copy of the capture sound within the stack. */
+export interface Voice {
+  /** 1 is the file as recorded; 2 is an octave up and twice as fast. */
+  rate: number;
+  /** Its share of the sound. A stack's shares always add to exactly 1. */
+  gain: number;
+}
+
+/** The stack to play for the nth wave of a chain, n from 0. */
+export function captureVoices(wave: number): Voice[] {
+  // How far the stack has slid within its octave, 0 to 1 and then round again.
+  // The half turn is what puts the loudest voice at the recorded pitch on the
+  // wave that opens a chain, rather than midway between two octaves of it.
+  const slid = (0.5 + (wave * SHEPARD_STEP) / 12) % 1;
+  const voices: Voice[] = [];
+  for (let k = 0; k < SHEPARD_VOICES; k++) {
+    const octave = slid + k;
+    // A raised cosine across the whole stack. Chosen over the usual bell because
+    // these shares sum to the same number wherever the slide has got to, so the
+    // sound neither swells nor thins as it climbs — only the pitch moves.
+    const share = 0.5 * (1 - Math.cos((2 * Math.PI * octave) / SHEPARD_VOICES));
+    voices.push({
+      rate: 2 ** (octave - SHEPARD_VOICES / 2),
+      gain: (share * 2) / SHEPARD_VOICES,
+    });
+  }
+  return voices;
 }
 
 const MUTE_KEY = 'colorwars-muted';
@@ -196,10 +232,8 @@ export function preload(): void {
   for (const name of Object.keys(FILES) as Sound[]) void buffer(name, ac);
 }
 
-/**
- * @param rate 1 is the file as recorded; 2 is an octave up and twice as fast.
- */
-export function play(name: Sound, rate = 1): void {
+/** @param share what fraction of the sound's own level this one is worth. */
+function emit(name: Sound, rate: number, share: number): void {
   if (muted) return;
   const ac = audio();
   if (!ac) return;
@@ -212,10 +246,31 @@ export function play(name: Sound, rate = 1): void {
     src.buffer = buf;
     src.playbackRate.value = rate;
     const level = ctx.createGain();
-    level.gain.value = LEVEL[name];
+    level.gain.value = LEVEL[name] * share;
     src.connect(level).connect(master);
     src.start();
   });
+}
+
+/**
+ * @param rate 1 is the file as recorded; 2 is an octave up and twice as fast.
+ */
+export function play(name: Sound, rate = 1): void {
+  emit(name, rate, 1);
+}
+
+/**
+ * One wave of a chain landing, a step above the wave before it. Several sounds
+ * rather than one; see `captureVoices`. They all wait on the same cached buffer
+ * and so are started within one turn of the event loop, which is inside a single
+ * render quantum — the stack arrives as one note, not as a flam.
+ */
+export function playCapture(wave: number): void {
+  for (const v of captureVoices(wave)) {
+    // At the join of the cycle a voice has faded to nothing. No sense handing
+    // the mixer silence to add up.
+    if (v.gain > 0.001) emit('capture', v.rate, v.gain);
+  }
 }
 
 export function isMuted(): boolean {

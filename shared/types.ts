@@ -131,7 +131,16 @@ export interface RoomView {
 export interface PauseInfo {
   playerId: string;
   playerName: string;
-  deadline: number;
+  /**
+   * How much of the reconnect grace was left at the moment this was sent, in ms.
+   * A length of time rather than a moment in time, deliberately: a moment only
+   * means the same thing on both machines if both machines agree what the time
+   * is, and nothing else here asks them to — a seat's own clock is shipped the
+   * same way, and for the same reason. A player whose clock is a quarter of a
+   * minute fast would otherwise be shown a room giving up on somebody it is in
+   * fact still waiting for. Run down locally from arrival; see `Countdown`.
+   */
+  remaining: number;
 }
 
 export interface GameStarted {

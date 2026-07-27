@@ -7,15 +7,27 @@ import { RESULT_BEAT_MS, play } from '../sound';
 import Board from './Board';
 import StartReveal from './StartReveal';
 
-function Countdown({ deadline }: { deadline: number }) {
-  const [now, setNow] = useState(() => Date.now());
+/**
+ * The reconnect grace, which is the room waiting rather than a player's own
+ * clock — that one is on their chip. What the server sends is how much of it was
+ * left when it sent it, and this counts down from when that arrived, exactly as
+ * `ClockReadout` does. Neither asks this machine's clock to agree with the
+ * server's about what the time is: the same wait has to read the same at every
+ * seat, and a table only ever contains one clock that is right.
+ */
+function Countdown({ remaining }: { remaining: number }) {
+  const [left, setLeft] = useState(remaining);
+
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 250);
+    // This effect runs on arrival, so now is when what arrived was true.
+    const arrived = Date.now();
+    const tick = () => setLeft(Math.max(0, remaining - (Date.now() - arrived)));
+    tick();
+    const t = setInterval(tick, 250);
     return () => clearInterval(t);
-  }, []);
-  // The reconnect grace, which is the room waiting rather than a player's own
-  // clock — that one is on their chip.
-  const secs = Math.max(0, Math.ceil((deadline - now) / 1000));
+  }, [remaining]);
+
+  const secs = Math.ceil(left / 1000);
   return <span className={`timer${secs <= 10 ? ' low' : ''}`}>{secs}s</span>;
 }
 
@@ -281,7 +293,7 @@ export default function Game({
                     <span>
                       Waiting for <strong>{p.playerName}</strong> to reconnect…
                     </span>
-                    <Countdown deadline={p.deadline} />
+                    <Countdown remaining={p.remaining} />
                   </span>
                   {isHost && (
                     <button className="btn tiny danger" onClick={() => onKick(p.playerId)}>

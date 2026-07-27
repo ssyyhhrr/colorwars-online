@@ -10,7 +10,7 @@ import { FLIGHT_MS, SETTLE_MS, SQUARE_UP_MS, TURN_GAP_MS } from '../../../shared
 import { GREY, colorFor } from '../../../shared/colors';
 import type { MoveEvent } from '../App';
 import { dotPositions, dotStyle } from '../dots';
-import { CAPTURE_GAP_MS, captureRate, play } from '../sound';
+import { CAPTURE_GAP_MS, play, playCapture } from '../sound';
 
 type Dir = 'up' | 'down' | 'left' | 'right';
 
@@ -271,7 +271,7 @@ export default function Board({
         // a reaction crossing the board is heard climbing as well as watched
         // spreading.
         timers.current.push(
-          setTimeout(() => play('capture', captureRate(i)), lead + flyMs + i * perSound),
+          setTimeout(() => playCapture(i), lead + flyMs + i * perSound),
         );
       });
 

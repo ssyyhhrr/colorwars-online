@@ -168,9 +168,16 @@ function settleClock(room: Room): void {
 
 function pausesOf(room: Room): PauseInfo[] {
   const list: PauseInfo[] = [];
+  // The deadline is kept as a moment because that is what this side has to
+  // compare against; what goes out is what is left of it, measured from now.
+  const now = Date.now();
   for (const [playerId, entry] of room.disconnects) {
     const player = room.players.find((p) => p.id === playerId);
-    list.push({ playerId, playerName: player?.name ?? '?', deadline: entry.deadline });
+    list.push({
+      playerId,
+      playerName: player?.name ?? '?',
+      remaining: Math.max(0, entry.deadline - now),
+    });
   }
   return list;
 }
