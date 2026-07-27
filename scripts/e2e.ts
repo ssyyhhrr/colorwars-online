@@ -86,6 +86,23 @@ function quietMove(game: any, seat: number): { r: number; c: number } {
   return { r: options[0].r, c: options[0].c };
 }
 
+/**
+ * Which socket is sitting in which seat. Seats are drawn at random when a game
+ * starts, so this is the only honest way to address one — the array a test
+ * built its sockets in says nothing about the order they will play in.
+ *
+ * `entries` is whatever the create/join acks handed back: each carries the
+ * `playerId` naming the seat and the `token` that reclaims it.
+ */
+function seating(
+  game: any,
+  entries: { sock: Socket; playerId: string; token: string }[],
+): { socks: Socket[]; tokens: string[] } {
+  const byId = new Map(entries.map((e) => [e.playerId, e]));
+  const seats = game.players.map((p: any) => byId.get(p.id)!);
+  return { socks: seats.map((e: any) => e.sock), tokens: seats.map((e: any) => e.token) };
+}
+
 let failures = 0;
 /**
  * `detail` is for the checks that measure something rather than simply assert
@@ -141,25 +158,29 @@ async function main() {
   check('placement phase', gsA.game.phase === 'placement');
   check(
     'lobby colours carried into the game',
-    gsA.game.players[0].color === 1 && gsA.game.players[1].color === 4,
+    [...gsA.game.players].map((p: any) => p.color).sort().join() === '1,4',
   );
   check('colours are fixed once play starts', !(await emitAck(bob, 'room:color', { color: 2 })).ok);
   // Nothing was set in the lobby, so nothing is timed — untimed stays the default.
   check('an untimed game carries no clock', gsA.game.clock === null);
   check('and nothing is marked before anyone has played', gsA.game.lastMove === null);
 
-  // Who opens is drawn at random when the game starts, so the script follows
+  // The whole turn order is drawn when the game starts, so the script follows
   // the board rather than assuming it is Alice. Everything below is written in
   // terms of the player on turn and the player waiting.
-  const openerSeat: number = gsA.game.currentTurn;
-  const waiterSeat = 1 - openerSeat;
-  const opener = openerSeat === 0 ? alice : bob;
-  const waiter = openerSeat === 0 ? bob : alice;
-  const waiterName = openerSeat === 0 ? 'Bob' : 'Alice';
+  const { socks: seatSock, tokens: seatToken } = seating(gsA.game, [
+    { sock: alice, playerId: created.playerId, token: created.token },
+    { sock: bob, playerId: joined.playerId, token: joined.token },
+  ]);
+  const openerSeat = 0;
+  const waiterSeat = 1;
+  const opener = seatSock[0];
+  const waiter = seatSock[1];
+  const waiterName = gsA.game.players[1].name;
   // The key to a seat, which is handed only to the socket that took it — not
   // the player id, which everybody in the room is sent.
-  const waiterToken = openerSeat === 0 ? joined.token : created.token;
-  console.log(`  ..  ${openerSeat === 0 ? 'Alice' : 'Bob'} opens`);
+  const waiterToken = seatToken[1];
+  console.log(`  ..  ${gsA.game.players[0].name} opens`);
 
   // Nobody may play over the wheel, so this waits it out before anything else —
   // otherwise every check below would come back refused for that reason rather
@@ -392,10 +413,14 @@ async function clockChecks() {
     `${clock.startsIn}ms`,
   );
 
-  const opener = gs.game.currentTurn === 0 ? host : guest;
-  const waiter = gs.game.currentTurn === 0 ? guest : host;
-  const openerSeat: number = gs.game.currentTurn;
-  const waiterSeat = 1 - openerSeat;
+  const { socks: seatSock, tokens: seatToken } = seating(gs.game, [
+    { sock: host, playerId: made.playerId, token: made.token },
+    { sock: guest, playerId: guestJoin.playerId, token: guestJoin.token },
+  ]);
+  const opener = seatSock[0];
+  const waiter = seatSock[1];
+  const openerSeat = 0;
+  const waiterSeat = 1;
 
   // Past the draw, and a second of thinking on top of it.
   await sleep(REVEAL_TOTAL_MS + 1000);
@@ -487,7 +512,7 @@ async function clockChecks() {
   const resumeP = waitFor(watcher, 'game:update', (u2) => u2.reason === 'resume');
   const rejoin = await emitAck(back, 'room:rejoin', {
     code,
-    token: dropperSeat === 0 ? made.token : guestJoin.token,
+    token: seatToken[dropperSeat],
   });
   check('the dropped player comes back', rejoin.ok);
   const ru = await resumeP;
@@ -517,18 +542,21 @@ async function clockChecks() {
  */
 async function freePassChecks() {
   console.log('\n  ..  giving a seat up');
-  const socks = [io(URL), io(URL), io(URL), io(URL)];
-  const made = await emitAck(socks[0], 'room:create', { name: 'One' });
+  const joins = [io(URL), io(URL), io(URL), io(URL)];
+  const made = await emitAck(joins[0], 'room:create', { name: 'One' });
   const code: string = made.code;
-  const tokens = [made.token];
+  const entries = [{ sock: joins[0], playerId: made.playerId, token: made.token }];
   for (let i = 1; i < 4; i++) {
-    tokens.push((await emitAck(socks[i], 'room:join', { code, name: `P${i + 1}` })).token);
+    const ack = await emitAck(joins[i], 'room:join', { code, name: `P${i + 1}` });
+    entries.push({ sock: joins[i], playerId: ack.playerId, token: ack.token });
   }
 
-  const startedP = waitFor(socks[0], 'game:started');
-  await emitAck(socks[0], 'game:start');
+  const startedP = waitFor(joins[0], 'game:started');
+  await emitAck(joins[0], 'game:start');
   let game = (await startedP).game;
-  // Seats are handed out in the order people arrived, so socks[i] holds seat i.
+  // Seats are drawn, so these are indexed by seat and `joins` is not used again
+  // except to close the sockets at the end.
+  const { socks, tokens } = seating(game, entries);
 
   /**
    * Everything below is read from this one socket, which is watching rather than
@@ -624,7 +652,7 @@ async function freePassChecks() {
   check('and that seat cannot be reclaimed either', !refusedB.ok, refusedB.error);
   check('the game carried on without either of them', game.phase === 'playing');
 
-  for (const s of [...socks, watch, backA, backB, backC]) s.disconnect();
+  for (const s of [...joins, watch, backA, backB, backC]) s.disconnect();
 }
 
 /**
@@ -645,18 +673,26 @@ async function staleGraceChecks() {
     const cal = io(URL);
     const made = await emitAck(host, 'room:create', { name: 'Hostile' });
     const code: string = made.code;
-    await emitAck(bea, 'room:join', { code, name: 'Bea' });
+    const beaJoin = await emitAck(bea, 'room:join', { code, name: 'Bea' });
     const calJoin = await emitAck(cal, 'room:join', { code, name: 'Cal' });
+    const entries = [
+      { sock: host, playerId: made.playerId, token: made.token },
+      { sock: bea, playerId: beaJoin.playerId, token: beaJoin.token },
+      { sock: cal, playerId: calJoin.playerId, token: calJoin.token },
+    ];
 
     const startedP = waitFor(host, 'game:started');
     await emitAck(host, 'game:start');
     let game = (await startedP).game;
-    const socks = [host, bea, cal];
-    const opener: number = game.currentTurn;
-    if (opener === 0) {
-      for (const s of socks) s.disconnect();
-      continue; // the host opens; deal again
+    const { socks } = seating(game, entries);
+    // The host must be knocked out rather than walk away, so somebody else has
+    // to open — which is now a question of where the shuffle put them.
+    if (game.players[0].id === made.playerId) {
+      for (const s of entries.map((e) => e.sock)) s.disconnect();
+      continue; // the host drew the opening seat; deal again
     }
+    const hostSeat: number = game.players.findIndex((p: any) => p.id === made.playerId);
+    const opener = 0;
 
     // Openings sit three steps apart, so nobody's circle can be taken on the
     // first tap of the game any more. The host opens in the corner and the
@@ -665,10 +701,10 @@ async function staleGraceChecks() {
     // both circles the host's opening burst leaves behind. Three taps to carry
     // it to four, and that blast takes them both at once. The third player opens
     // in the far corner and is never involved.
-    const third = [0, 1, 2].find((s) => s !== 0 && s !== opener)!;
+    const third = [0, 1, 2].find((s) => s !== hostSeat && s !== opener)!;
     const spot: Record<number, { r: number; c: number }> = {
       [opener]: { r: 2, c: 1 },
-      0: { r: 0, c: 0 },
+      [hostSeat]: { r: 0, c: 0 },
       [third]: { r: 6, c: 6 },
     };
     // Read from the host throughout rather than from whichever socket is not
@@ -704,7 +740,7 @@ async function staleGraceChecks() {
         { r: 1, c: 1 },
         { r: 1, c: 1 },
       ],
-      0: [
+      [hostSeat]: [
         { r: 0, c: 0 },
         { r: 0, c: 1 },
         { r: 1, c: 0 },
@@ -717,11 +753,11 @@ async function staleGraceChecks() {
         { r: 5, c: 6 },
       ],
     };
-    const taken: Record<number, number> = { [opener]: 0, 0: 0, [third]: 0 };
+    const taken: Record<number, number> = { [opener]: 0, [hostSeat]: 0, [third]: 0 };
     // A cap rather than a condition on its own: the line ends the moment the
     // host is out, and a game that has not got there in twelve turns has gone
     // wrong somewhere and should say so rather than run on.
-    for (let turn = 0; game.players[0].status === 'active' && turn < 12; turn++) {
+    for (let turn = 0; game.players[hostSeat].status === 'active' && turn < 12; turn++) {
       const seat: number = game.currentTurn;
       const at = line[seat][taken[seat]++];
       if (!at) throw new Error(`the scripted line ran out for seat ${seat}`);
@@ -731,7 +767,7 @@ async function staleGraceChecks() {
       await boardFree(done);
       game = done.game;
     }
-    if (game.players[0].status !== 'eliminated') {
+    if (game.players[hostSeat].status !== 'eliminated') {
       for (const s of socks) s.disconnect();
       continue;
     }
@@ -753,14 +789,20 @@ async function staleGraceChecks() {
     await lobbyP;
 
     const dee = io(URL);
-    check('a newcomer takes the free seat', (await emitAck(dee, 'room:join', { code, name: 'Dee' })).ok);
+    const deeJoin = await emitAck(dee, 'room:join', { code, name: 'Dee' });
+    check('a newcomer takes the free seat', deeJoin.ok);
     const nextP = waitFor(dee, 'game:started');
     check('and the host starts a fresh game', (await emitAck(host, 'game:start')).ok);
     const next = (await nextP).game;
     check('which nobody is waiting on', next.players.length === 2 && next.phase === 'placement');
 
-    const onTurn: number = next.currentTurn;
-    const mover = onTurn === 0 ? host : dee;
+    // A rematch is a fresh draw, so who opens it is a fresh question — asked of
+    // the seating rather than assumed to be the host again.
+    const { socks: nextSock } = seating(next, [
+      { sock: host, playerId: made.playerId, token: made.token },
+      { sock: dee, playerId: deeJoin.playerId, token: deeJoin.token },
+    ]);
+    const mover = nextSock[0];
     // A fresh game opens on a fresh draw, which nothing may be played over.
     await drawOver();
     const played = await emitAck(mover, 'game:move', { r: 2, c: 2 });

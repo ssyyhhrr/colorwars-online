@@ -18,13 +18,11 @@ export function gridSizeFor(playerCount: number): number {
 }
 
 /**
- * `firstTurn` is drawn at random by default, so hosting a room is not worth a
- * free first move. Pass it explicitly to make a game reproducible.
+ * Seats are taken in the order given, and seat 0 opens. Nothing is drawn here:
+ * the order arrives already shuffled, so this stays a pure function of its
+ * input and a test can build a game whose seating it knows.
  */
-export function createGame(
-  players: { id: string; name: string; color: number }[],
-  firstTurn: number = Math.floor(Math.random() * players.length),
-): GameState {
+export function createGame(players: { id: string; name: string; color: number }[]): GameState {
   const size = gridSizeFor(players.length);
   return {
     size,
@@ -42,7 +40,9 @@ export function createGame(
         color: p.color,
       }),
     ),
-    currentTurn: Math.min(Math.max(firstTurn, 0), Math.max(players.length - 1, 0)),
+    // Seat 0 opens. The seats themselves are the draw, so the chips row reads
+    // left to right as the order of play — first name first.
+    currentTurn: 0,
     phase: 'placement',
     winner: null,
     // Untimed unless the room hands it a clock: the game rules know nothing
@@ -255,9 +255,10 @@ function opponentCellsRemain(state: GameState, byPlayer: number): boolean {
 }
 
 function advancePlacement(state: GameState): void {
-  // One pass over the seats, wrapping round — placement can begin anywhere now
-  // that the first turn is drawn at random, and the seats before the starter
-  // must get their go rather than being left out.
+  // One pass over the seats, wrapping round. Placement starts at seat 0 and
+  // runs up the order, so the wrap never has to look behind the current seat
+  // for somebody skipped — it is what ends the phase, by coming all the way
+  // round and finding nobody left to place.
   const n = state.players.length;
   for (let i = 1; i <= n; i++) {
     const idx = (state.currentTurn + i) % n;

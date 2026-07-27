@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import type { Server, Socket } from 'socket.io';
 import { firstFreeColor, isColorIndex } from '../shared/colors';
 import {
@@ -175,10 +175,24 @@ function makeCode(): string {
   for (;;) {
     let code = '';
     for (let i = 0; i < 4; i++) {
-      code += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+      code += CODE_CHARS[randomInt(CODE_CHARS.length)];
     }
     if (!rooms.has(code)) return code;
   }
+}
+
+/**
+ * A copy in a random order. Fisher-Yates, back to front, so every ordering is
+ * equally likely — the naive "sort by a random key" version is not, and this is
+ * the one thing in the room that decides who is at an advantage.
+ */
+function shuffled<T>(items: T[]): T[] {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
 }
 
 function cleanName(raw: unknown, fallback: string): string {
@@ -766,8 +780,12 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // Deliberately not `wins`: that is the one thing that carries between games
     // in a room. This is only the flag saying this game's result is still open.
     room.resultRecorded = false;
+    // Shuffled, so the turn order is drawn rather than inherited from who
+    // happened to arrive first — and seat 0 opens, so the draw decides the
+    // opening move too. `room.players` itself is left alone: it is join order,
+    // and `reassignHost` hands the room on down it.
     room.game = createGame(
-      room.players.map((p) => ({ id: p.id, name: p.name, color: p.color })),
+      shuffled(room.players).map((p) => ({ id: p.id, name: p.name, color: p.color })),
     );
     if (room.timeControl) {
       room.game.clock = {
@@ -786,7 +804,9 @@ export function registerHandlers(io: Server, socket: Socket): void {
       game: room.game,
       pauses: [],
       hostId: room.hostId,
-      spin: Math.random(),
+      // 0 to 1, from the same source as the shuffle. 2^30 buckets is far more
+      // resolution than a wheel a few hundred pixels across can show.
+      spin: randomInt(2 ** 30) / 2 ** 30,
     };
     io.to(room.code).emit('game:started', started);
     reply({ ok: true });
