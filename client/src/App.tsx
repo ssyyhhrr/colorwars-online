@@ -554,14 +554,34 @@ export default function App() {
           balances the footer at the bottom rather than riding on the board. */}
       {screen === 'game' && room && (
         <div className="game-top">
-          {/* The count stands in for the watcher's own `· watching`: they are
-              one of the number, so it says what the marker said and how much
-              company they have besides. Left off entirely at nought, so a game
-              nobody is watching reads exactly as it always did. */}
+          {/* The eye and its count stand in for the watcher's own `· watching`:
+              they are one of the number, so it says what the marker said and how
+              much company they have besides, in a third of the width. Left off
+              entirely at nought, so a game nobody is watching reads exactly as it
+              always did. The icon is decoration — the count is read out as
+              "N watching" from the hidden word after it. */}
           <span className="room-tag">
             Room {room.code}
             {room.timeControlId && ` · ${timeControlLabel(room.timeControlId)}`}
-            {room.spectators > 0 && ` · ${room.spectators} watching`}
+            {room.spectators > 0 && (
+              <>
+                {' · '}
+                <span className="room-watchers" title={`${room.spectators} watching`}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <path
+                      d="M1.9 12S5.6 5.9 12 5.9 22.1 12 22.1 12 18.4 18.1 12 18.1 1.9 12 1.9 12Z"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.9"
+                      strokeLinejoin="round"
+                    />
+                    <circle cx="12" cy="12" r="3" fill="currentColor" />
+                  </svg>
+                  {room.spectators}
+                  <span className="sr-only"> watching</span>
+                </span>
+              </>
+            )}
           </span>
           <div className="top-actions">
             <button

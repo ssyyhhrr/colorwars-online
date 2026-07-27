@@ -872,6 +872,37 @@ textarea {
   font-size: 0.85rem;
 }
 
+/* The tag is not a flex container, so an inline eye would sit on the text
+   baseline and ride low against the digits. Its own inline-flex box centres the
+   two against each other; sizing the icon in `em` keeps it tracking the tag's
+   font size rather than a second number to be kept in step by hand. */
+.room-watchers {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.room-watchers svg {
+  width: 1em;
+  height: 1em;
+}
+
+/* Read out but not shown: for words an icon has taken the place of on screen.
+   `aria-label` would not do here — it is only honoured on elements with a role,
+   so on a plain <span> it is silently dropped. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* The controls at the far end of that row, kept together so the room tag still
    has the whole of the other side to itself. */
 .top-actions {
