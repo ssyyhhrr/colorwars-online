@@ -13,15 +13,30 @@ export const FLIGHT_MS = 300;
 export const SETTLE_MS = 60;
 
 /**
- * The pause between one turn finishing on screen and the next being allowed to
- * start. Only ever felt when the next move needs no thinking about — a premove,
- * which would otherwise be sent in the very instant the board came to rest and
- * arrive on top of the move that freed it, running two turns into one.
+ * How long a move takes to play out, from the tap landing to the board being
+ * live again for whoever is next. The one definition of it, and the only thing
+ * anything else should be asking:
  *
- * Matched to the page's own colour fade, so the pause lasts about as long as
- * the background takes to finish saying whose turn it now is.
+ *   - the board refuses every input for exactly this long, by hand or by
+ *     premove, so a move is never played onto a board still showing the one
+ *     before it;
+ *   - the server refuses moves for exactly this long too, so that holds for a
+ *     modified client as well as a well-behaved one;
+ *   - and the server holds the next player's clock for exactly this long, so
+ *     nobody is charged for time they were not allowed to move through.
+ *
+ * Those three used to be three different numbers, which is why the constants
+ * are shared rather than the client's own business.
+ *
+ * A move that explodes nothing still takes the squaring-up beat: the dots
+ * swing round into their new layout, and that is the whole of what that turn
+ * looks like.
+ *
+ * @param steps how many waves the chain ran to — `MoveOutcome.steps.length`.
  */
-export const TURN_GAP_MS = 600;
+export function moveShowMs(steps: number): number {
+  return SQUARE_UP_MS + (steps === 0 ? 0 : steps * (SQUARE_UP_MS + FLIGHT_MS) + SETTLE_MS);
+}
 
 /** The wheel that decides who goes first, spun at the start of a game. */
 export const REVEAL_SPIN_MS = 1700;

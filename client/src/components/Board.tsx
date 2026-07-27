@@ -5,8 +5,8 @@ import { isEnded } from '../../../shared/game';
 // corners are thrown at the neighbours. Every explosion gets both, whether a
 // player tapped it or a chain reached it, and however long the chain runs on.
 // These live in shared because the server holds the next player's clock for
-// exactly this long, so a cascade never costs its victim their turn.
-import { FLIGHT_MS, SETTLE_MS, SQUARE_UP_MS, TURN_GAP_MS } from '../../../shared/timing';
+// exactly as long as the board here makes them wait — see `moveShowMs`.
+import { FLIGHT_MS, SETTLE_MS, SQUARE_UP_MS } from '../../../shared/timing';
 import { GREY, colorFor } from '../../../shared/colors';
 import type { MoveEvent } from '../App';
 import { dotPositions, dotStyle } from '../dots';
@@ -91,12 +91,6 @@ function untouched(cell: Cell | undefined, at: Premove): boolean {
   return !!cell && cell.owner === at.owner && cell.dots === at.dots;
 }
 
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
-}
-
 export default function Board({
   game,
   moveEvent,
@@ -121,7 +115,6 @@ export default function Board({
   onPremove?: (armed: boolean) => void;
 }) {
   const [grid, setGrid] = useState<Cell[][]>(() => cloneGrid(game.grid));
-  const [animating, setAnimating] = useState(false);
   // Every circle going off in the current wave, keyed by square. A wave fires
   // as one, so there is rarely just the one.
   const [bursts, setBursts] = useState<ReadonlyMap<string, Burst>>(NO_BURSTS);
@@ -132,7 +125,6 @@ export default function Board({
   // played faster than full speed shortens the rotation to match, instead of
   // bursting on top of a movement that is still running.
   const [dotMoveMs, setDotMoveMs] = useState(Math.round(SQUARE_UP_MS * 0.94));
-  const [reduced] = useState(prefersReducedMotion);
   /**
    * The square they have lined up for their next turn. Kept here rather than on
    * the game: it is one player's plan and nobody else's business, and the board
@@ -141,11 +133,15 @@ export default function Board({
    */
   const [premove, setPremove] = useState<Premove | null>(null);
   /**
-   * A move is still having its turn: being shown, or being given its beat
-   * afterwards. Wider than `animating`, which covers only the cascade — a tap
-   * that sets nothing off still swings its dots round into a new layout, and
-   * that quiet quarter-second is the whole of what that turn looks like.
-   * Nothing lined up may go while this is true.
+   * A move is still having its turn on screen. The one answer to "may anything
+   * be played right now", for a tap and a premove alike — there is no longer a
+   * looser sense of busy for one and a stricter one for the other, and the
+   * server is refusing moves and holding the clock over exactly the same
+   * window. See `moveShowMs`.
+   *
+   * Covers a move that sets nothing off as well as a cascade: the dots still
+   * swing round into a new layout, and that quiet quarter-second is the whole
+   * of what that turn looks like.
    */
   const [settling, setSettling] = useState(false);
   /**
@@ -158,8 +154,6 @@ export default function Board({
    * again when the wait is over.
    */
   const settlingRef = useRef(false);
-  /** `animating`, kept readable the instant it is written — see `settlingRef`. */
-  const animatingRef = useRef(false);
   /**
    * This turn has already been announced. Cleared when the turn passes on, so
    * the next one is announced afresh.
@@ -171,11 +165,6 @@ export default function Board({
   const settle = (busy: boolean) => {
     settlingRef.current = busy;
     setSettling(busy);
-  };
-
-  const animate = (running: boolean) => {
-    animatingRef.current = running;
-    setAnimating(running);
   };
 
   const clearTimers = () => {
@@ -203,37 +192,52 @@ export default function Board({
       // beat. Whatever happens below, nothing waiting on a turn may cut in.
       settle(true);
 
-      const squareUp = reduced ? 0 : SQUARE_UP_MS;
-      const flyMs = reduced ? 30 : FLIGHT_MS;
-      // Under reduced motion there is nothing to watch and so nothing to wait
-      // for: turns follow one another as fast as they arrive.
-      const gap = reduced ? 0 : TURN_GAP_MS;
+      /**
+       * The same beats for everybody, reduced motion included.
+       *
+       * What that setting asks to be spared is movement, not the game: it is a
+       * request not to have things flung across the screen, not a request to be
+       * told less about what happened. So nothing here travels for those
+       * players — the stylesheet's `prefers-reduced-motion` block takes the
+       * transitions off the dots and the projectiles — but the chain still goes
+       * off a wave at a time, and each wave is still held long enough to read.
+       * Timing is decided here; motion is decided there, and neither needs to
+       * know about the other.
+       *
+       * It also used to be worth real time. The board refuses input while a
+       * move is crossing it and the server holds the clock for exactly that
+       * long, so a cascade skipped through in a fifth of a second was a fifth
+       * of a second of clock where everybody else spent seconds.
+       */
+      const squareUp = SQUARE_UP_MS;
+      const flyMs = FLIGHT_MS;
 
       const steps = move.steps;
       if (steps.length === 0) {
         setGrid(cloneGrid(finalGame.grid));
-        animate(false);
-        onSettled?.(seq);
         // Nothing went off, but the dots still swing round into their new
         // layout — every opening circle goes down this way, and so does every
-        // tap that leaves a circle short of bursting.
-        timers.current.push(setTimeout(() => settle(false), squareUp + gap));
+        // tap that leaves a circle short of bursting. The board is that turn's
+        // until they have, which is `moveShowMs(0)`.
+        timers.current.push(
+          setTimeout(() => {
+            settle(false);
+            onSettled?.(seq);
+          }, squareUp),
+        );
         return;
       }
-      animate(true);
 
       // The gap between one blast landing and the next going off is exactly the
       // squaring-up beat, so every explosion in the chain is paced like the tap
       // that started it — no matter how far the cascade runs.
       const perStep = squareUp + flyMs;
       const lead = squareUp;
-      // What the waves sound at. The board's own pacing, except that it may not
-      // put two capture sounds closer together than a run of notes can be made
-      // of — which only ever comes up under reduced motion, where the cascade is
-      // collapsed to an instant and the climb is then the whole account left of
-      // how far the chain went.
+      // What the waves sound at: the board's own pacing, with a floor under it
+      // so that a cascade could never arrive as a single click however fast it
+      // were shown. The board is well clear of that floor as things stand.
       const perSound = Math.max(perStep, CAPTURE_GAP_MS);
-      setDotMoveMs(squareUp ? Math.round(squareUp * 0.94) : 1);
+      setDotMoveMs(Math.round(squareUp * 0.94));
       const color = colorFor(game.players[move.playerIndex].color).main;
 
       steps.forEach((step, i) => {
@@ -275,26 +279,21 @@ export default function Board({
         );
       });
 
+      // The last blast has landed and the board is the next player's. One
+      // moment for all three of the things that were once separate: the board
+      // comes free, the result is allowed to be announced, and anything lined
+      // up may go. `lead + steps * perStep + SETTLE_MS` is `moveShowMs(steps)`,
+      // which is the same window the server is refusing moves over.
       timers.current.push(
         setTimeout(
           () => {
             setGrid(cloneGrid(finalGame.grid));
             setBursts(NO_BURSTS);
             setLanded(NOWHERE);
-            animate(false);
+            settle(false);
             onSettled?.(seq);
           },
           lead + steps.length * perStep + SETTLE_MS,
-        ),
-      );
-
-      // The beat afterwards, on its own timer so that the move is still
-      // reported finished the moment it finishes — a result waits on that, and
-      // should not be held back by a pause meant for the turn after it.
-      timers.current.push(
-        setTimeout(
-          () => settle(false),
-          lead + steps.length * perStep + SETTLE_MS + gap,
         ),
       );
     } else if (!moveEvent) {
@@ -302,10 +301,9 @@ export default function Board({
       setGrid(cloneGrid(game.grid));
       setBursts(NO_BURSTS);
       setLanded(NOWHERE);
-      animate(false);
       settle(false);
     }
-  }, [moveEvent, game, reduced, myIndex]);
+  }, [moveEvent, game, myIndex]);
 
   useEffect(() => clearTimers, []);
 
@@ -331,44 +329,42 @@ export default function Board({
       setPremove(null);
       return;
     }
-    // Their turn, the board has finished showing the move before it, and the
-    // beat after that has passed. Sent any sooner, this would land on top of
-    // the move that freed the board and the two turns would run into one.
+    // Their turn, and the board has finished showing the move before it. Sent
+    // any sooner, this would land on top of the move that freed the board and
+    // the two turns would run into one — and the server would refuse it in any
+    // case, being the same window it will not take a move over.
     // Read off the ref, not the state beside it: see where that is declared.
     if (canPlay && !settlingRef.current) {
       setPremove(null);
-      // Normally the chime below has already rung, a beat ago, when the board
-      // came free — this changes nothing. It only bites under reduced motion,
-      // where that beat is nothing at all and the two would otherwise land
-      // together; there the move going out is the better account of the two.
+      // The chime below fires on this same moment, and would be an invitation
+      // to play a turn that is already being played. Claiming it here is what
+      // keeps a premoved turn silent.
       announced.current = true;
       onCell(premove.r, premove.c);
     }
-  }, [premove, grid, game, canPlay, animating, settling, myIndex, me]);
+  }, [premove, grid, game, canPlay, settling, myIndex, me]);
 
   /**
    * The board becoming yours. Not the moment the turn arrives, which can be a
-   * second or more earlier: a cascade is still crossing the board then, and a
-   * chime saying "go" over the top of one is simply wrong.
+   * good many seconds earlier: a cascade is still crossing the board then, and
+   * a chime saying "go" over the top of one is simply wrong.
    *
-   * Gated on the same thing a square's own clickability is, so the sound and
-   * the board agree about when you may act — and so a player quick off the mark
-   * cannot move before being told they could. Deliberately not the wait a
-   * premove serves, which runs on past this: that pause exists to keep two
-   * turns from running into one, and a hand on the board never needed it.
+   * Gated on the very thing a square's own clickability is, so that what you
+   * hear and what you may do are the same moment by construction — and so a
+   * player quick off the mark cannot move before being told they could.
    *
    * Off the ref rather than the state beside it, for the reason given where
-   * that is declared; `animating` is in the list to wake this up again.
+   * that is declared; `settling` is in the list to wake this up again.
    */
   useEffect(() => {
     if (!canPlay) {
       announced.current = false;
       return;
     }
-    if (animatingRef.current || announced.current) return;
+    if (settlingRef.current || announced.current) return;
     announced.current = true;
     play('turn');
-  }, [canPlay, animating]);
+  }, [canPlay, settling]);
 
   const armed = premove !== null;
   useEffect(() => {
@@ -426,7 +422,7 @@ export default function Board({
     >
       {grid.map((row, r) =>
         row.map((cell, c) => {
-          const clickable = canPlay && !animating && targetable(cell, game.phase, myIndex);
+          const clickable = canPlay && !settling && targetable(cell, game.phase, myIndex);
           const owner = cell.owner;
           const holder = owner != null ? game.players[owner] : null;
           const circleColor = holder == null ? null : boardColor(holder);

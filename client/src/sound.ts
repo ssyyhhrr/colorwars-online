@@ -13,18 +13,17 @@
  */
 
 /**
- * The files, served straight out of client/public. Any format the browser can
- * decode will do — the placeholders are WAV because that is what the sources
- * they were drawn from hand out, and because a short percussive sound survives
- * being resampled without an encoder's padding on the front of it. Ogg Vorbis
- * is decoded everywhere except Safari, where it leaves that one sound silent
- * and the game otherwise untouched, the same as any file that will not load.
+ * The files, served straight out of client/public. WAV throughout: it is the one
+ * format every browser decodes — Ogg Vorbis, notably, is silent on Safari — and
+ * a short percussive sound survives being resampled better without an encoder's
+ * padding on the front of it, which matters for the capture sound in particular.
+ * Any other format the browser can decode will do; change the extension here.
  */
 const FILES = {
   /** A dot going down — every move, whoever played it. */
   move: '/sounds/move.wav',
   /** One wave of a chain reaction landing. Pitched; see `captureVoices`. */
-  capture: '/sounds/pepSound2.ogg',
+  capture: '/sounds/capture.wav',
   /** The board becoming yours. */
   turn: '/sounds/turn.wav',
   /** A clock reaching zero. */
@@ -69,11 +68,12 @@ const LEVEL: Record<Sound, number> = {
 };
 
 /**
- * The least time between two capture sounds. The board's own pacing is far
- * wider than this, so it only ever bites under reduced motion — where the
- * cascade is collapsed to almost nothing and the whole chain would otherwise
- * arrive as one click. The climb is worth hearing either way, so it is spread
- * back out to something a run of notes can be made of.
+ * The least time between two capture sounds: a floor under the board's own
+ * pacing, so that a chain can never arrive as a single click however fast it is
+ * shown. A wave takes several times this at present — the board paces every
+ * player the same way, reduced motion included — so nothing is currently held
+ * apart by it. It is here so the climb cannot quietly stop being a run of notes
+ * if that ever changes.
  */
 export const CAPTURE_GAP_MS = 110;
 

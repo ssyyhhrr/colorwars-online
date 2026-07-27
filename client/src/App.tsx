@@ -1,3 +1,4 @@
+import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   GameStarted,
@@ -9,6 +10,7 @@ import type {
 } from '../../shared/types';
 import { GREY, NEUTRAL_PAGE, colorFor } from '../../shared/colors';
 import { timeControlLabel } from '../../shared/timeControls';
+import { SQUARE_UP_MS } from '../../shared/timing';
 import Game from './components/Game';
 import Home, { NAME_KEY } from './components/Home';
 import Lobby from './components/Lobby';
@@ -511,7 +513,10 @@ export default function App() {
   }
 
   return (
-    <div className={`app${offline ? ' banner-shown' : ''}`} style={{ backgroundColor: pageBg }}>
+    <div
+      className={`app${offline ? ' banner-shown' : ''}`}
+      style={{ backgroundColor: pageBg, '--turn-fade': `${SQUARE_UP_MS}ms` } as React.CSSProperties}
+    >
       {offline && <div className="banner">Connection lost — reconnecting…</div>}
       {toast && <div className="toast">{toast}</div>}
 

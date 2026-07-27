@@ -11,7 +11,7 @@ import {
   seatOf,
 } from '../shared/game';
 import { timeControlById } from '../shared/timeControls';
-import { REVEAL_TOTAL_MS } from '../shared/timing';
+import { REVEAL_TOTAL_MS, moveShowMs } from '../shared/timing';
 import type {
   GameStarted,
   GameState,
@@ -107,7 +107,11 @@ interface Room {
    * opening draw is over and the clocks may begin.
    */
   clockTimer: NodeJS.Timeout | null;
-  /** Nothing counts down before this. Ignored once it has passed. */
+  /**
+   * Nothing counts down before this. Ignored once it has passed. Set by the two
+   * things a player has to sit through and cannot act during: the draw for who
+   * opens, and the move being played out in front of them.
+   */
   clockHeldUntil: number;
 }
 
@@ -155,8 +159,9 @@ function settleClock(room: Room): void {
   if (!clock || clock.running === null || room.clockSince === null) return;
   const now = Date.now();
   if (room.clockSince > now) {
-    // Not started yet: the draw for who opens is still on screen. Nothing has
-    // been spent, but there is less of the wait left than there was.
+    // Not started yet: the draw for who opens is on screen, or the move before
+    // this one is still crossing the board. Nothing has been spent, but there
+    // is less of the wait left than there was.
     clock.startsIn = room.clockSince - now;
     return;
   }
@@ -683,6 +688,16 @@ export function registerHandlers(io: Server, socket: Socket): void {
     const playerId = currentPlayerId();
     if (!room || !room.game || !playerId) return reply({ ok: false, error: 'Not in a game' });
     if (room.disconnects.size > 0) return reply({ ok: false, error: 'Game is paused' });
+    // Nothing may be played onto a board that is still showing something —
+    // the draw for who opens, or the move before this one crossing it. Their
+    // own board already refuses, so a well-behaved client never arrives here
+    // early: it only sends once its own animation is over, which is a round
+    // trip later than this expires. Turning that into a rule rather than a
+    // convention is what stops a modified client rushing the table, cutting
+    // everybody else's animation short from under them.
+    if (Date.now() < room.clockHeldUntil) {
+      return reply({ ok: false, error: 'The board is still busy' });
+    }
     const seat = seatOf(room.game, playerId);
     const r = Number(payload?.r);
     const c = Number(payload?.c);
@@ -703,6 +718,21 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // second time. Fold that into this same update: a separate one would
     // arrive mid-animation and cut the move short on every client.
     const dropped = dropAwayPlayers(room);
+    // A cascade takes seconds to cross the board, and nothing may be played
+    // while it does — so the seat receiving the turn is locked out of it. Their
+    // clock waits for exactly as long as their screen makes them wait. Before
+    // `syncClock`, which is what reads this.
+    //
+    // Never brought forward, only pushed back. Whatever is already being waited
+    // for has to be seen out: a move landing inside the opening draw would
+    // otherwise replace the rest of the wheel with its own shorter wait, and
+    // charge the next player for the end of an animation they are still
+    // watching. The check above makes that unreachable from a socket; this
+    // makes it untrue rather than merely unreachable.
+    room.clockHeldUntil = Math.max(
+      room.clockHeldUntil,
+      Date.now() + moveShowMs(outcome.steps!.length),
+    );
     syncClock(room);
     broadcastGame(
       room,

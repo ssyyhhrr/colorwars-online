@@ -2,7 +2,7 @@
 //   PORT=3101 npm start        (PowerShell: $env:PORT='3101'; npm start)
 //   npm run e2e
 import { io, Socket } from 'socket.io-client';
-import { REVEAL_TOTAL_MS } from '../shared/timing';
+import { REVEAL_TOTAL_MS, moveShowMs } from '../shared/timing';
 
 // Point at a running server, or at the Vite dev server to exercise its proxy too.
 const URL = process.env.E2E_URL ?? 'http://localhost:3101';
@@ -38,6 +38,21 @@ function waitFor(sock: Socket, event: string, pred: (p: any) => boolean = () => 
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Nothing may be played over something the board is still showing — a move
+ * crossing it, or the draw that opens a game. Every screen in the room refuses,
+ * and so does the server, over exactly the same window; see `moveShowMs`.
+ *
+ * A script has no board to be stopped by, so it has to keep the same time
+ * deliberately or every second move comes back "The board is still busy". The
+ * margin covers the gap between the server starting to count and this hearing
+ * about it — a real client is a whole round trip later again, and so is never
+ * early.
+ */
+const SETTLE_MARGIN_MS = 150;
+const boardFree = (u: any) => sleep(moveShowMs(u?.move?.steps?.length ?? 0) + SETTLE_MARGIN_MS);
+const drawOver = () => sleep(REVEAL_TOTAL_MS + SETTLE_MARGIN_MS);
 
 const NEIGHBOURS = [
   [-1, 0],
@@ -148,14 +163,24 @@ async function main() {
   const waiterToken = openerSeat === 0 ? joined.token : created.token;
   console.log(`  ..  ${openerSeat === 0 ? 'Alice' : 'Bob'} opens`);
 
+  // Nobody may play over the wheel, so this waits it out before anything else —
+  // otherwise every check below would come back refused for that reason rather
+  // than the one it is testing.
+  check(
+    'no move lands while the draw is still turning',
+    !(await emitAck(opener, 'game:move', { r: 2, c: 2 })).ok,
+  );
+  await drawOver();
+
   // wrong-turn move rejected
   const badMove = await emitAck(waiter, 'game:move', { r: 0, c: 0 });
-  check('out-of-turn move rejected', !badMove.ok);
+  check('out-of-turn move rejected', !badMove.ok, badMove.error);
 
   // placements (far apart so the first explosion does not end the game)
   let upd = waitFor(waiter, 'game:update', (u) => u.reason === 'move');
   check('opener placement ok', (await emitAck(opener, 'game:move', { r: 2, c: 2 })).ok);
   let u = await upd;
+  await boardFree(u);
   check('placement broadcast tap 3 dots', u.move.tap.dots === 3);
   check(
     'the square played on is marked',
@@ -165,6 +190,7 @@ async function main() {
   upd = waitFor(opener, 'game:update', (u2) => u2.reason === 'move');
   check('waiter placement ok', (await emitAck(waiter, 'game:move', { r: 0, c: 0 })).ok);
   u = await upd;
+  await boardFree(u);
   check('playing phase after placements', u.game.phase === 'playing');
   check('opener to move again', u.game.currentTurn === openerSeat);
 
@@ -173,6 +199,7 @@ async function main() {
   upd = waitFor(waiter, 'game:update', (u2) => u2.reason === 'move');
   check('opener tap ok', (await emitAck(opener, 'game:move', { r: 2, c: 2 })).ok);
   u = await upd;
+  await boardFree(u);
   check('explosion had steps', u.move.steps.length >= 1);
   check('game still playing', u.game.phase === 'playing');
   check(
@@ -386,7 +413,13 @@ async function clockChecks() {
     `${afterMove.remaining[openerSeat]}ms`,
   );
   check('the turn hands the clock straight on', afterMove.running === waiterSeat);
-  check('with nothing left to wait for', afterMove.startsIn === 0);
+  // Even a move that explodes nothing takes the squaring-up beat, and the dots
+  // are still swinging round into their new layout while it does.
+  check(
+    'and waits on the dots settling before it starts',
+    Math.abs(afterMove.startsIn - moveShowMs(0)) <= 50,
+    `${afterMove.startsIn}ms of ${moveShowMs(0)}ms`,
+  );
   // Never their turn, so never a millisecond spent.
   check('and untouched time on it', afterMove.remaining[waiterSeat] >= 299_990);
 
@@ -395,10 +428,46 @@ async function clockChecks() {
   upd = waitFor(opener, 'game:update', (u2) => u2.reason === 'move');
   check('the waiter places', (await emitAck(waiter, 'game:move', { r: 0, c: 0 })).ok);
   u = await upd;
+  await boardFree(u);
   check(
     'a turn spent thinking costs time',
     u.game.clock.remaining[waiterSeat] < 304_000,
     `${u.game.clock.remaining[waiterSeat]}ms`,
+  );
+
+  // A chain takes seconds to cross the board and the board refuses moves for
+  // every one of them, so the seat being handed the turn is locked out of it.
+  // Their clock has to wait exactly as long as their screen makes them. An
+  // opening circle is placed on three, so one tap carries it past four.
+  upd = waitFor(opener, 'game:update', (u2) => u2.reason === 'move');
+  check('a tap on a full circle sets a chain off', (await emitAck(opener, 'game:move', { r: 2, c: 2 })).ok);
+  u = await upd;
+  const waves: number = u.move.steps.length;
+  check('which the board then has to play out', waves >= 1, `${waves} wave(s)`);
+  check(
+    'the clock is held for as long as showing it takes',
+    Math.abs(u.game.clock.startsIn - moveShowMs(waves)) <= 50,
+    `held ${u.game.clock.startsIn}ms for ${moveShowMs(waves)}ms of board`,
+  );
+  check(
+    'and it is the player it was played against who is spared',
+    u.game.clock.running === waiterSeat,
+  );
+
+  // Sit out the chain and then move at once. What comes off should be the
+  // moment after the board came free, not the seconds spent watching it.
+  const waiterBefore: number = u.game.clock.remaining[waiterSeat];
+  const THINKING_MS = 300;
+  await sleep(moveShowMs(waves) + THINKING_MS);
+  upd = waitFor(opener, 'game:update', (u2) => u2.reason === 'move');
+  await emitAck(waiter, 'game:move', { r: 0, c: 0 });
+  u = await upd;
+  // The move buys its increment back, so that goes on before the comparison.
+  const paid = waiterBefore + 5_000 - u.game.clock.remaining[waiterSeat];
+  check(
+    'so watching a chain costs the one watching it nothing',
+    paid >= 0 && paid < THINKING_MS + 300,
+    `${paid}ms off for ${moveShowMs(waves)}ms of chain and ${THINKING_MS}ms of thinking`,
   );
 
   // Nobody may move while the game waits on a player who dropped, so nobody's
@@ -479,11 +548,14 @@ async function freePassChecks() {
   const watch = io(URL);
   await emitAck(watch, 'room:spectate', { code });
 
+  await drawOver();
   for (let i = 0; i < 4; i++) {
     const seat: number = game.currentTurn;
     const upd = waitFor(watch, 'game:update', (u) => u.reason === 'move');
     await emitAck(socks[seat], 'game:move', quietMove(game, seat));
-    game = (await upd).game;
+    const done = await upd;
+    await boardFree(done);
+    game = done.game;
   }
   check(
     'four opening circles are down',
@@ -508,7 +580,9 @@ async function freePassChecks() {
   while (dropper === leaver) {
     const upd = waitFor(watch, 'game:update', (u) => u.reason === 'move');
     await emitAck(socks[game.currentTurn], 'game:move', quietMove(game, game.currentTurn));
-    game = (await upd).game;
+    const done = await upd;
+    await boardFree(done);
+    game = done.game;
     dropper = game.currentTurn;
   }
 
@@ -577,15 +651,22 @@ async function staleGraceChecks() {
     // the state a move behind; the host is here for all of it and takes them in
     // order. It moves as well, which is no obstacle — a mover is sent the
     // broadcast the same as everybody else.
+    // Only now, so that a deal the draw does not suit costs nothing to throw
+    // away — the check above runs before anything has been waited for.
+    await drawOver();
     for (let i = 0; i < 3; i++) {
       const seat: number = game.currentTurn;
       const upd = waitFor(host, 'game:update', (u) => u.reason === 'move');
       await emitAck(socks[seat], 'game:move', spot[seat]);
-      game = (await upd).game;
+      const done = await upd;
+      await boardFree(done);
+      game = done.game;
     }
     const hitP = waitFor(host, 'game:update', (u) => u.reason === 'move');
     await emitAck(socks[opener], 'game:move', { r: 0, c: 1 });
-    game = (await hitP).game;
+    const hit = await hitP;
+    await boardFree(hit);
+    game = hit.game;
     if (game.players[0].status !== 'eliminated') {
       for (const s of socks) s.disconnect();
       continue;
@@ -616,6 +697,8 @@ async function staleGraceChecks() {
 
     const onTurn: number = next.currentTurn;
     const mover = onTurn === 0 ? host : dee;
+    // A fresh game opens on a fresh draw, which nothing may be played over.
+    await drawOver();
     const played = await emitAck(mover, 'game:move', { r: 2, c: 2 });
     check('and which can actually be played', played.ok, played.error ?? '');
 
