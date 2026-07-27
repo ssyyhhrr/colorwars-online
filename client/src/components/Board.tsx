@@ -1,6 +1,6 @@
 ﻿import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Cell, CellUpdate, GamePlayer, GameState, Phase } from '../../../shared/types';
-import { isEnded, placementBlocked } from '../../../shared/game';
+import { isEnded, isMiddle, placementBlocked } from '../../../shared/game';
 // A circle going off takes two beats: its dots turn into a square, then the
 // corners are thrown at the neighbours. Every explosion gets both, whether a
 // player tapped it or a chain reached it, and however long the chain runs on.
@@ -477,9 +477,11 @@ export default function Board({
       {grid.map((row, r) =>
         row.map((cell, c) => {
           const key = cellKey(r, c);
-          // Closed to an opening, because somebody has already opened within two
-          // steps of it. Neither played now nor lined up for later.
+          // Closed to an opening — either somebody has already opened within two
+          // steps of it, or it is the middle, which is shut to everybody.
+          // Neither played now nor lined up for later.
           const shut = blocked.has(key);
+          const shutMiddle = shut && isMiddle(game.size, r, c);
           const clickable =
             canPlay && !settling && targetable(cell, game.phase, myIndex) && !shut;
           const owner = cell.owner;
@@ -500,8 +502,10 @@ export default function Board({
               : `${game.players[owner]?.name}'s circle with ${cell.dots} dot${cell.dots === 1 ? '' : 's'}`;
           // Why a tap did nothing comes first: it is the only one of the three
           // notes that answers that.
+          // The middle gets its own words. It is shut on an empty board, where
+          // "too close to another player" would name a player who isn't there.
           const notes = [
-            shut ? 'too close to another player' : '',
+            shutMiddle ? 'the middle square is closed' : shut ? 'too close to another player' : '',
             marked ? `${lastName} played here` : '',
             premoved ? 'premove set' : '',
           ]

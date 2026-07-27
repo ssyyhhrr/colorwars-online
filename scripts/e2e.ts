@@ -3,7 +3,7 @@
 //   npm run e2e
 import { io, Socket } from 'socket.io-client';
 import { REVEAL_TOTAL_MS, moveShowMs } from '../shared/timing';
-import { placementBlocked } from '../shared/game';
+import { applyMove, createGame, gridSizeFor, placementBlocked } from '../shared/game';
 
 // Point at a running server, or at the Vite dev server to exercise its proxy too.
 const URL = process.env.E2E_URL ?? 'http://localhost:3101';
@@ -69,10 +69,11 @@ function quietMove(game: any, seat: number): { r: number; c: number } {
     for (let c = 0; c < game.size; c++) {
       const cell = game.grid[r][c];
       if (game.phase === 'placement') {
-        // Openings must be three steps apart now, so an unplayable square is
-        // not merely a poor choice — the server will not take it. The rule
-        // guarantees a legal square exists for every seat on every board size,
-        // so nothing is lost by dropping the rest.
+        // Openings must be three steps apart and off the middle now, so an
+        // unplayable square is not merely a poor choice — the server will not
+        // take it. `placementBlocked` knows both rules, and between them they
+        // still leave a legal square for every seat on every board size, so
+        // nothing is lost by dropping the rest.
         if (cell.owner === null && !placementBlocked(game, r, c)) {
           options.push({ r, c, rank: 0 });
         }
@@ -118,7 +119,91 @@ function check(label: string, cond: boolean, detail?: string) {
   }
 }
 
+/**
+ * Where an opening may go, worked out on a board rather than over a socket. No
+ * server is involved and none is needed: every claim below is a property of
+ * `shared/game.ts` alone, and it is worth proving over every square of every
+ * board size rather than playing one game and hoping.
+ */
+function placementRuleChecks() {
+  console.log('\n  ..  where an opening may go');
+  const seatsFor = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ id: `p${i}`, name: `P${i}`, color: i }));
+  // Four neighbours to throw dots at, which is the only way a burst loses
+  // nothing off the edge of the board.
+  const fullyNeighboured = (size: number, r: number, c: number) =>
+    r > 0 && c > 0 && r < size - 1 && c < size - 1;
+
+  // The middle is shut on every board, and it says so in its own words —
+  // "too close to another player" would be a plain lie on an empty board.
+  for (const n of [2, 4, 6, 8]) {
+    const size = gridSizeFor(n);
+    const mid = (size - 1) / 2;
+    const game = createGame(seatsFor(n));
+    const res = applyMove(game, 0, mid, mid);
+    check(
+      `${size}x${size}: the opener cannot take the middle`,
+      !res.ok && res.error === 'The middle square is closed',
+      res.ok ? 'it was accepted' : res.error,
+    );
+    check(
+      `${size}x${size}: and the refusal leaves the board and the turn alone`,
+      game.grid[mid][mid].owner === null && game.currentTurn === 0,
+    );
+    // Same call the board builds its dimmed set from, so the square greys out
+    // without the client knowing the rule.
+    check(`${size}x${size}: the board dims it from the start`, placementBlocked(game, mid, mid));
+  }
+
+  // The point of the ban. On 5x5 an open middle leaves seat 1 no square on the
+  // whole board with four neighbours; shut, there is always one left whatever
+  // seat 0 did.
+  let openings = 0;
+  let stranded = '';
+  for (let r = 0; r < 5; r++) {
+    for (let c = 0; c < 5; c++) {
+      const game = createGame(seatsFor(2));
+      if (!applyMove(game, 0, r, c).ok) continue;
+      openings++;
+      let reply = false;
+      for (let r2 = 0; r2 < 5 && !reply; r2++) {
+        for (let c2 = 0; c2 < 5 && !reply; c2++) {
+          if (!placementBlocked(game, r2, c2) && fullyNeighboured(5, r2, c2)) reply = true;
+        }
+      }
+      if (!reply) stranded = stranded || `(${r},${c})`;
+    }
+  }
+  check('the ban costs exactly one opening on 5x5', openings === 24, `${openings} of 25 legal`);
+  check(
+    'and seat 1 always keeps a four-neighbour square to reply with',
+    stranded === '',
+    stranded ? `nothing left after an opening on ${stranded}` : `over all ${openings} openings`,
+  );
+
+  // Capacity is the other half of it: a rule that seats seven players is no
+  // rule at all. First-fit rather than anything clever, and the board still
+  // takes all eight.
+  const big = createGame(seatsFor(8));
+  let seated = 0;
+  while (big.phase === 'placement') {
+    const seat = big.currentTurn;
+    let placed = false;
+    for (let r = 0; r < big.size && !placed; r++) {
+      for (let c = 0; c < big.size && !placed; c++) {
+        if (placementBlocked(big, r, c)) continue;
+        placed = applyMove(big, seat, r, c).ok;
+      }
+    }
+    if (!placed) break;
+    seated++;
+  }
+  check(`all eight seats still open on ${big.size}x${big.size}`, seated === 8, `${seated} seated`);
+}
+
 async function main() {
+  placementRuleChecks();
+
   const alice = io(URL);
   const bob = io(URL);
 
@@ -187,7 +272,7 @@ async function main() {
   // than the one it is testing.
   check(
     'no move lands while the draw is still turning',
-    !(await emitAck(opener, 'game:move', { r: 2, c: 2 })).ok,
+    !(await emitAck(opener, 'game:move', { r: 2, c: 3 })).ok,
   );
   await drawOver();
 
@@ -195,15 +280,17 @@ async function main() {
   const badMove = await emitAck(waiter, 'game:move', { r: 0, c: 0 });
   check('out-of-turn move rejected', !badMove.ok, badMove.error);
 
-  // placements (far apart so the first explosion does not end the game)
+  // Placements far apart, so the first explosion does not end the game. (2,3)
+  // rather than the middle: the middle is shut to openings, and it has all four
+  // neighbours just the same, which is what the burst below is here to show.
   let upd = waitFor(waiter, 'game:update', (u) => u.reason === 'move');
-  check('opener placement ok', (await emitAck(opener, 'game:move', { r: 2, c: 2 })).ok);
+  check('opener placement ok', (await emitAck(opener, 'game:move', { r: 2, c: 3 })).ok);
   let u = await upd;
   await boardFree(u);
   check('placement broadcast tap 3 dots', u.move.tap.dots === 3);
   check(
     'the square played on is marked',
-    u.game.lastMove?.r === 2 && u.game.lastMove?.c === 2 && u.game.lastMove?.seat === openerSeat,
+    u.game.lastMove?.r === 2 && u.game.lastMove?.c === 3 && u.game.lastMove?.seat === openerSeat,
   );
 
   upd = waitFor(opener, 'game:update', (u2) => u2.reason === 'move');
@@ -216,20 +303,20 @@ async function main() {
   // opener taps their 3-dot circle -> explosion. The far corner is out of
   // reach, so the other player keeps a circle and the game carries on.
   upd = waitFor(waiter, 'game:update', (u2) => u2.reason === 'move');
-  check('opener tap ok', (await emitAck(opener, 'game:move', { r: 2, c: 2 })).ok);
+  check('opener tap ok', (await emitAck(opener, 'game:move', { r: 2, c: 3 })).ok);
   u = await upd;
   await boardFree(u);
   check('explosion had steps', u.move.steps.length >= 1);
   check('game still playing', u.game.phase === 'playing');
   check(
-    'centre emptied, neighbours captured',
-    u.game.grid[2][2].owner === null && u.game.grid[1][2].owner === openerSeat,
+    'the burst square emptied, neighbours captured',
+    u.game.grid[2][3].owner === null && u.game.grid[1][3].owner === openerSeat,
   );
   // The square is empty now — the mark is where they tapped, which is the thing
   // a cascade makes hard to see, not where the cascade ended up.
   check(
     'the mark stays on the square tapped, blown up or not',
-    u.game.lastMove?.r === 2 && u.game.lastMove?.c === 2,
+    u.game.lastMove?.r === 2 && u.game.lastMove?.c === 3,
   );
 
   // disconnect the waiting player -> pause
@@ -426,7 +513,7 @@ async function clockChecks() {
   await sleep(REVEAL_TOTAL_MS + 1000);
 
   let upd = waitFor(waiter, 'game:update', (u) => u.reason === 'move');
-  check('the opener places', (await emitAck(opener, 'game:move', { r: 2, c: 2 })).ok);
+  check('the opener places', (await emitAck(opener, 'game:move', { r: 2, c: 3 })).ok);
   let u = await upd;
   const afterMove = u.game.clock;
   check('their thinking time came off', afterMove.remaining[openerSeat] < 300_000 + 5_000);
@@ -463,7 +550,7 @@ async function clockChecks() {
   // Their clock has to wait exactly as long as their screen makes them. An
   // opening circle is placed on three, so one tap carries it past four.
   upd = waitFor(opener, 'game:update', (u2) => u2.reason === 'move');
-  check('a tap on a full circle sets a chain off', (await emitAck(opener, 'game:move', { r: 2, c: 2 })).ok);
+  check('a tap on a full circle sets a chain off', (await emitAck(opener, 'game:move', { r: 2, c: 3 })).ok);
   u = await upd;
   const waves: number = u.move.steps.length;
   check('which the board then has to play out', waves >= 1, `${waves} wave(s)`);
@@ -805,7 +892,7 @@ async function staleGraceChecks() {
     const mover = nextSock[0];
     // A fresh game opens on a fresh draw, which nothing may be played over.
     await drawOver();
-    const played = await emitAck(mover, 'game:move', { r: 2, c: 2 });
+    const played = await emitAck(mover, 'game:move', { r: 2, c: 3 });
     check('and which can actually be played', played.ok, played.error ?? '');
 
     for (const s of [...socks, dee]) s.disconnect();

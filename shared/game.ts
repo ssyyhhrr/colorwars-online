@@ -85,18 +85,56 @@ const DIRS = [
 export const PLACEMENT_GAP = 3;
 
 /**
- * Is this square inside another circle's diamond? The zone is everything within
- * `PLACEMENT_GAP - 1` steps, which is a diamond rather than a block: the corner
- * of a square zone is two steps away and two steps is already far enough.
+ * The dead centre of the board, which no opening may be placed on.
  *
- * Reads occupancy and nothing else. A greyed circle left behind by somebody who
- * walked out is still a square that can be taken off them, so it closes its
- * diamond exactly as a live one does.
+ * The burst threshold is a flat four dots wherever a circle sits, but a circle
+ * only throws a dot at each neighbour it actually has — so a corner circle
+ * drops two of its four dots off the board every time it goes off, an edge
+ * circle one, and only a circle with all four neighbours loses nothing.
+ * Distance from the rim is a permanent tax, not an opening-round detail.
+ *
+ * On the 5x5 board two players get, the middle is the only square whose diamond
+ * reaches every four-neighbour square there is: with it open, seat 0 takes it
+ * and no square anywhere on the board is left that gives seat 1 four
+ * neighbours. Shutting it drops the gap from one neighbour and five squares of
+ * room to zero and one, and hands seat 1 a real reply.
+ *
+ * It does not keep the middle contested — twelve of seat 0's remaining openings
+ * still seal it inside their own diamond. The point is only that seat 0 can no
+ * longer hold the uniquely best square.
+ *
+ * Applied at every board size rather than gated to 5x5. Above 5x5 it costs
+ * nothing — every seat already secures a four-neighbour square either way, and
+ * maximum packing is untouched — and one rule that always holds is easier to
+ * state on the how-to-play card than one that depends on how many people are in
+ * the room.
+ */
+export function isMiddle(size: number, r: number, c: number): boolean {
+  const mid = (size - 1) / 2;
+  return r === mid && c === mid;
+}
+
+/**
+ * Is this square closed to an opening? Either it is inside another circle's
+ * diamond — everything within `PLACEMENT_GAP - 1` steps, which is a diamond
+ * rather than a block: the corner of a square zone is two steps away and two
+ * steps is already far enough — or it is the middle, which is shut outright;
+ * see `isMiddle`.
+ *
+ * Beyond the middle it reads occupancy and nothing else. A greyed circle left
+ * behind by somebody who walked out is still a square that can be taken off
+ * them, so it closes its diamond exactly as a live one does.
  *
  * The scan takes in `(r, c)` itself, so an occupied square is blocked as well as
  * a closed empty one. Callers test emptiness first where the difference matters.
+ *
+ * The middle test rides on this same call so that the board dims the square for
+ * free — `Board.tsx` builds its blocked set from here — and that is sound only
+ * because this is consulted during placement and nowhere else. It must never
+ * become the thing that reports on an occupied middle once the phase is over.
  */
 export function placementBlocked(state: GameState, r: number, c: number): boolean {
+  if (isMiddle(state.size, r, c)) return true;
   const reach = PLACEMENT_GAP - 1;
   for (let dr = -reach; dr <= reach; dr++) {
     const room = reach - Math.abs(dr);
@@ -142,6 +180,12 @@ export function applyMove(state: GameState, playerIndex: number, r: number, c: n
 
   if (state.phase === 'placement') {
     if (cell.owner !== null) return { ok: false, error: 'Pick an empty square' };
+    // Split from the proximity refusal below: "too close to another player" is
+    // untrue and confusing on an empty board, which is exactly where the middle
+    // is most often reached for.
+    if (isMiddle(state.size, r, c)) {
+      return { ok: false, error: 'The middle square is closed' };
+    }
     if (placementBlocked(state, r, c)) {
       return { ok: false, error: 'Too close to another player' };
     }

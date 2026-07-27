@@ -8,6 +8,9 @@ const RIVAL = 1;
 // Frames live at module scope so their identity stays stable across renders,
 // which keeps MiniBoard's interval from restarting on every paint.
 
+// Off the middle on purpose: the middle square is the one opening the rules
+// refuse, and the sentence beside this frame says so. A circle landing dead
+// centre here would show the reader the very thing they are being told not to do.
 const PLACE: MiniFrame[] = [
   [
     [e, e, e],
@@ -15,8 +18,8 @@ const PLACE: MiniFrame[] = [
     [e, e, e],
   ],
   [
-    [e, e, e],
     [e, cell(YOU, 3), e],
+    [e, e, e],
     [e, e, e],
   ],
 ];
@@ -135,7 +138,7 @@ interface Step {
 const STEPS: Step[] = [
   {
     title: 'Claim your square',
-    body: 'On your first turn, tap any empty square that isn’t too close to another player’s. You get a circle with three dots in your colour.',
+    body: 'On your first turn, tap any empty square that isn’t too close to another player’s. The middle of the board is out. You get a circle with three dots in your colour.',
     frames: PLACE,
     label: 'An empty board, then a three-dot circle appearing on it',
   },
