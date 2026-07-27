@@ -113,6 +113,12 @@ export interface LobbyPlayer {
   connected: boolean;
   /** Index into PLAYER_COLORS, unique within the room. */
   color: number;
+  /**
+   * Games won in this room. Room-scoped and bound to the seat: it starts at
+   * zero when the seat is taken and goes when the seat does, so it is a record
+   * of this table rather than of the person.
+   */
+  wins: number;
 }
 
 export interface RoomView {

@@ -85,6 +85,8 @@ interface RoomPlayer {
    * to undo; see `restorePlayer`.
    */
   forfeited: boolean;
+  /** Games won in this room. Reset by nothing; it goes when the seat goes. */
+  wins: number;
 }
 
 interface Room {
@@ -132,6 +134,13 @@ interface Room {
    * way of listing a room's sockets is not.
    */
   watchers: Set<string>;
+  /**
+   * Whether this game's result has already been banked. The game can be decided
+   * from half a dozen places — a move, a flag, a walkout, a grace period running
+   * out, even a rejoin that hands the turn past an empty chair — and several of
+   * them run in sequence off one event. This is what makes recording it once.
+   */
+  resultRecorded: boolean;
 }
 
 const rooms = new Map<string, Room>();
@@ -187,6 +196,7 @@ function roomView(room: Room): RoomView {
       name: p.name,
       connected: p.socketId !== null,
       color: p.color,
+      wins: p.wins,
     })),
     timeControlId: room.timeControl?.id ?? null,
     spectators: room.watchers.size,
@@ -255,7 +265,39 @@ function gameUpdate(room: Room, partial: Omit<GameUpdate, 'game' | 'pauses' | 'h
 
 export function registerHandlers(io: Server, socket: Socket): void {
   const broadcastRoom = (room: Room) => io.to(room.code).emit('room:update', roomView(room));
-  const broadcastGame = (room: Room, update: GameUpdate) => io.to(room.code).emit('game:update', update);
+
+  /**
+   * Bank the result the first time this game is decided, and tell the room.
+   *
+   * Guarded rather than placed at the one site that ends a game, because there
+   * is no such site — and several of the paths that end one run in sequence off
+   * a single event, so an unguarded version would count a win more than once.
+   */
+  function recordResult(room: Room): void {
+    const game = room.game;
+    if (!game || game.phase !== 'ended' || room.resultRecorded) return;
+    room.resultRecorded = true;
+    // Everybody dropped: the game is over and nobody took it.
+    if (game.winner === null) return;
+    const seated = game.players[game.winner];
+    const winner = room.players.find((p) => p.id === seated.id);
+    if (!winner) return;
+    winner.wins += 1;
+    // The room view is what carries the tally, and nothing else sends one
+    // during a game — without this the new total does not exist on any client
+    // until the host takes everyone back to the lobby.
+    broadcastRoom(room);
+  }
+
+  /**
+   * Order matters: the game update goes out first, then the room update the
+   * banked win rides in on. Both are needed before the overlay renders, and the
+   * overlay is held back until the board has finished anyway.
+   */
+  const broadcastGame = (room: Room, update: GameUpdate) => {
+    io.to(room.code).emit('game:update', update);
+    recordResult(room);
+  };
 
   function scheduleEmptyCheck(room: Room): void {
     const anyConnected = room.players.some((p) => p.socketId !== null);
@@ -485,6 +527,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       clockTimer: null,
       clockHeldUntil: 0,
       watchers: new Set(),
+      resultRecorded: false,
     };
     const player: RoomPlayer = {
       id: randomUUID(),
@@ -495,6 +538,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       leftAtMove: null,
       paused: false,
       forfeited: false,
+      wins: 0,
     };
     room.players.push(player);
     room.hostId = player.id;
@@ -529,6 +573,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       leftAtMove: null,
       paused: false,
       forfeited: false,
+      wins: 0,
     };
     room.players.push(player);
     socket.join(room.code);
@@ -718,6 +763,9 @@ export function registerHandlers(io: Server, socket: Socket): void {
       p.paused = false;
       p.forfeited = false;
     }
+    // Deliberately not `wins`: that is the one thing that carries between games
+    // in a room. This is only the flag saying this game's result is still open.
+    room.resultRecorded = false;
     room.game = createGame(
       room.players.map((p) => ({ id: p.id, name: p.name, color: p.color })),
     );

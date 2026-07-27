@@ -171,6 +171,18 @@ export default function Game({
   // no move — someone leaving — has nothing to wait for.
   const showResult = ended && (!moveEvent || settledSeq >= moveEvent.seq);
   const revealing = reveal !== null;
+  /**
+   * Everyone's wins as they stood when this game began. A snapshot rather than
+   * the live figures, because the win is banked the moment the game is decided
+   * — which is while the cascade that decided it is still crossing the board.
+   * A chip ticking over then would name the winner before the board gets there,
+   * and the banner goes to some trouble not to.
+   *
+   * `Game` is mounted only while the game is on screen and everybody is sent
+   * back to the lobby between games, so this initialiser runs once per game and
+   * no reset effect is needed.
+   */
+  const [winsAtStart] = useState(() => new Map(roomPlayers.map((p) => [p.id, p.wins])));
 
   /**
    * The result, hung off the overlay rather than off the moment the server
@@ -245,6 +257,19 @@ export default function Game({
             <div key={p.id} className={classes} style={{ borderColor: color.main }}>
               <span className="swatch" style={{ backgroundColor: color.main }} />
               <span className="chip-name">{p.name}</span>
+              {/* Between the name and the count: the trophy is fixed for the
+                  whole game while the count and the clock both move, so the
+                  still thing sits with the identity and all the movement stays
+                  at the trailing edge. */}
+              {(winsAtStart.get(p.id) ?? 0) > 0 && (
+                <span
+                  className="chip-wins"
+                  role="img"
+                  aria-label={`${winsAtStart.get(p.id)} won before this game`}
+                >
+                  🏆 {winsAtStart.get(p.id)}
+                </span>
+              )}
               <span className="chip-count">{counts[i]}</span>
               {game.clock && (
                 <ClockReadout
@@ -316,6 +341,22 @@ export default function Game({
               ) : (
                 <h3>Game over</h3>
               )}
+              {game.winner != null &&
+                (() => {
+                  // The live figure, not the snapshot: this is the one place the
+                  // increment is meant to be seen, and the overlay is already
+                  // held back until the board has finished showing how it was
+                  // earned. "In this room" is what stops a 1 reading as a broken
+                  // lifetime stat.
+                  const total = roomPlayers.find(
+                    (p) => p.id === game.players[game.winner!].id,
+                  )?.wins;
+                  return total ? (
+                    <p className="win-total">
+                      🏆 {total} {total === 1 ? 'win' : 'wins'} in this room
+                    </p>
+                  ) : null;
+                })()}
               {isHost ? (
                 <button className="btn primary" onClick={onPlayAgain}>
                   Back to lobby

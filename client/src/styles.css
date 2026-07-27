@@ -611,7 +611,8 @@ textarea {
    the room is being kept for them, and the row dropping out and back for every
    page refresh would be worse than a moment of grey. */
 .player-row.away .swatch,
-.player-row.away .player-name {
+.player-row.away .player-name,
+.player-row.away .wins {
   opacity: 0.45;
 }
 
@@ -641,6 +642,16 @@ textarea {
   font-style: normal;
   color: #8a887e;
   font-weight: 600;
+}
+
+/* Sits left of the Host and Kick badges, or hard right on a row with neither.
+   Tabular figures so a two-digit tally does not shunt the badge sideways. */
+.wins {
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: #6d6b61;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .badge {
@@ -925,6 +936,15 @@ textarea {
   max-width: 120px;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Deliberately without the count pill's background: two numbers side by side on
+   one chip must not read as a pair. */
+.chip-wins {
+  font-size: 0.75rem;
+  font-weight: 800;
+  color: #8a887e;
   white-space: nowrap;
 }
 
@@ -1339,6 +1359,14 @@ textarea {
 
 .overlay-card h3 {
   font-size: 1.3rem;
+}
+
+/* One line under the heading. "In this room" is load-bearing — it is the only
+   place that says the tally is not a lifetime figure. */
+.win-total {
+  color: #6d6b61;
+  font-weight: 700;
+  font-size: 0.9rem;
 }
 
 .overlay-card .btn {

@@ -69,6 +69,20 @@ export default function Lobby({
                 Said plainly, because a name sitting there greyed out with
                 nothing happening otherwise looks like a fault. */}
             {!p.connected && <span className="away-note">disconnected</span>}
+            {/* Left of the badges, or hard right on a row that has none.
+                `.player-name` is the flex child that grows, so DOM order alone
+                puts this where it belongs in both cases. Hidden at zero: every
+                lobby starts at nothing, and a row of empty trophies before
+                anyone has played says less than no trophy at all. */}
+            {p.wins > 0 && (
+              <span
+                className="wins"
+                role="img"
+                aria-label={`${p.wins} ${p.wins === 1 ? 'win' : 'wins'} in this room`}
+              >
+                🏆 {p.wins}
+              </span>
+            )}
             {p.id === room.hostId && <span className="badge">Host</span>}
             {isHost && p.id !== playerId && (
               <button className="btn tiny danger" onClick={() => onKick(p.id)}>
