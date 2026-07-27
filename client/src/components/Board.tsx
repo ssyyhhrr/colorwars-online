@@ -1,6 +1,6 @@
-﻿import { useEffect, useRef, useState } from 'react';
+﻿import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Cell, CellUpdate, GamePlayer, GameState, Phase } from '../../../shared/types';
-import { isEnded } from '../../../shared/game';
+import { isEnded, placementBlocked } from '../../../shared/game';
 // A circle going off takes two beats: its dots turn into a square, then the
 // corners are thrown at the neighbours. Every explosion gets both, whether a
 // player tapped it or a chain reached it, and however long the chain runs on.
@@ -309,6 +309,32 @@ export default function Board({
 
   const me = myIndex >= 0 ? game.players[myIndex] : undefined;
 
+  /**
+   * The squares nobody may open on, keyed like everything else on this board.
+   * Empty while play is under way — the restriction belongs to the opening and
+   * goes the moment the last circle is down.
+   *
+   * Off the settled board rather than the one on screen. During the opening the
+   * two agree within a beat, but the settled board is what a premove is judged
+   * against, and there should be one answer to "is this square closed" rather
+   * than one for now and another for later.
+   *
+   * Occupied squares are left out on purpose: they are already unplayable
+   * through `targetable`, so "in `blocked`" and "dimmed" can be the same thing.
+   */
+  const blocked = useMemo(() => {
+    if (game.phase !== 'placement') return NOWHERE;
+    const out = new Set<string>();
+    for (let r = 0; r < game.size; r++) {
+      for (let c = 0; c < game.size; c++) {
+        if (game.grid[r][c].owner === null && placementBlocked(game, r, c)) {
+          out.add(cellKey(r, c));
+        }
+      }
+    }
+    return out;
+  }, [game]);
+
   useEffect(() => {
     if (!premove) return;
     // Checked against the board on screen as well as against the one the server
@@ -323,6 +349,10 @@ export default function Board({
       // second is not implied by the first: an empty square lined up during the
       // opening is untouched but unplayable once everyone has opened.
       targetable(game.grid[premove.r]?.[premove.c], game.phase, myIndex) &&
+      // Still open. A square picked before anybody had opened can be closed by
+      // somebody else opening near it, which the plan has no answer to — so it
+      // is dropped, exactly as it is when the square is taken outright.
+      !blocked.has(cellKey(premove.r, premove.c)) &&
       untouched(grid[premove.r]?.[premove.c], premove) &&
       untouched(game.grid[premove.r]?.[premove.c], premove);
     if (!alive) {
@@ -422,11 +452,15 @@ export default function Board({
     >
       {grid.map((row, r) =>
         row.map((cell, c) => {
-          const clickable = canPlay && !settling && targetable(cell, game.phase, myIndex);
+          const key = cellKey(r, c);
+          // Closed to an opening, because somebody has already opened within two
+          // steps of it. Neither played now nor lined up for later.
+          const shut = blocked.has(key);
+          const clickable =
+            canPlay && !settling && targetable(cell, game.phase, myIndex) && !shut;
           const owner = cell.owner;
           const holder = owner != null ? game.players[owner] : null;
           const circleColor = holder == null ? null : boardColor(holder);
-          const key = cellKey(r, c);
           const burst = bursts.get(key);
           const justLanded = landed.has(key);
           const marked = key === lastCell;
@@ -434,19 +468,25 @@ export default function Board({
           // choosing is a move for later, so it is the settled square that is
           // theirs to choose, not whatever a cascade is passing through now.
           const premovable =
-            canQueue && !clickable && targetable(game.grid[r][c], game.phase, myIndex);
+            canQueue && !clickable && targetable(game.grid[r][c], game.phase, myIndex) && !shut;
           const premoved = premove?.r === r && premove?.c === c;
           const what =
             owner == null
               ? `Empty square ${r + 1},${c + 1}`
               : `${game.players[owner]?.name}'s circle with ${cell.dots} dot${cell.dots === 1 ? '' : 's'}`;
-          const notes = [marked ? `${lastName} played here` : '', premoved ? 'premove set' : '']
+          // Why a tap did nothing comes first: it is the only one of the three
+          // notes that answers that.
+          const notes = [
+            shut ? 'too close to another player' : '',
+            marked ? `${lastName} played here` : '',
+            premoved ? 'premove set' : '',
+          ]
             .filter(Boolean)
             .join(', ');
           return (
             <button
               key={key}
-              className={`cell${clickable ? ' clickable' : ''}${premovable ? ' premovable' : ''}${burst ? ' bursting' : ''}`}
+              className={`cell${shut ? ' blocked' : ''}${clickable ? ' clickable' : ''}${premovable ? ' premovable' : ''}${burst ? ' bursting' : ''}`}
               style={
                 activeTint && owner === activeSeat ? { backgroundColor: activeTint } : undefined
               }

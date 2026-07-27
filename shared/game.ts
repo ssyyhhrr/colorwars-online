@@ -71,6 +71,49 @@ const DIRS = [
   [0, 1],
 ] as const;
 
+/**
+ * How far apart two opening circles must be, counted in steps along the grid.
+ *
+ * An opening is three dots, so its owner's next turn bursts it into the four
+ * squares around it. Two openings one step apart therefore hand the board to
+ * whoever taps first; two openings two steps apart do not reach each other, but
+ * they share a neighbour, and the second of the two to burst simply takes it
+ * from the first. Three steps is the first spacing where the two bursts have no
+ * square in common — and once nothing can arrive early, every opening burst
+ * lands on squares that are still empty, so no chain runs off an opening at all.
+ */
+export const PLACEMENT_GAP = 3;
+
+/**
+ * Is this square inside another circle's diamond? The zone is everything within
+ * `PLACEMENT_GAP - 1` steps, which is a diamond rather than a block: the corner
+ * of a square zone is two steps away and two steps is already far enough.
+ *
+ * Reads occupancy and nothing else. A greyed circle left behind by somebody who
+ * walked out is still a square that can be taken off them, so it closes its
+ * diamond exactly as a live one does.
+ *
+ * The scan takes in `(r, c)` itself, so an occupied square is blocked as well as
+ * a closed empty one. Callers test emptiness first where the difference matters.
+ */
+export function placementBlocked(state: GameState, r: number, c: number): boolean {
+  const reach = PLACEMENT_GAP - 1;
+  for (let dr = -reach; dr <= reach; dr++) {
+    const room = reach - Math.abs(dr);
+    // Guarded a row at a time rather than read straight through with `?.`: off
+    // the board gives `undefined`, which is not `null`, and a square that does
+    // not exist would read as one that is taken — closing every corner of the
+    // board to an opening.
+    const row = state.grid[r + dr];
+    if (!row) continue;
+    for (let dc = -room; dc <= room; dc++) {
+      const cell = row[c + dc];
+      if (cell && cell.owner !== null) return true;
+    }
+  }
+  return false;
+}
+
 // Safety net far above any realistic chain length; theory says chains always
 // terminate (dots drain off the board edges) but a bug shouldn't hang the server.
 const MAX_CHAIN = 20000;
@@ -99,6 +142,9 @@ export function applyMove(state: GameState, playerIndex: number, r: number, c: n
 
   if (state.phase === 'placement') {
     if (cell.owner !== null) return { ok: false, error: 'Pick an empty square' };
+    if (placementBlocked(state, r, c)) {
+      return { ok: false, error: 'Too close to another player' };
+    }
     cell.owner = playerIndex;
     cell.dots = 3;
     player.hasPlaced = true;

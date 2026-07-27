@@ -3,6 +3,7 @@
 //   npm run e2e
 import { io, Socket } from 'socket.io-client';
 import { REVEAL_TOTAL_MS, moveShowMs } from '../shared/timing';
+import { placementBlocked } from '../shared/game';
 
 // Point at a running server, or at the Vite dev server to exercise its proxy too.
 const URL = process.env.E2E_URL ?? 'http://localhost:3101';
@@ -54,19 +55,13 @@ const SETTLE_MARGIN_MS = 150;
 const boardFree = (u: any) => sleep(moveShowMs(u?.move?.steps?.length ?? 0) + SETTLE_MARGIN_MS);
 const drawOver = () => sleep(REVEAL_TOTAL_MS + SETTLE_MARGIN_MS);
 
-const NEIGHBOURS = [
-  [-1, 0],
-  [1, 0],
-  [0, -1],
-  [0, 1],
-] as const;
-
 /**
  * A move that keeps a game going, rather than one that plays it well: an
- * opening circle away from everybody else's, and after that the emptiest circle
- * its owner has. Three circles opened side by side set off a cascade that ends
- * the game on the first tap, which is no use to a test that needs several turns
- * to work with.
+ * opening circle the rules will actually take, and after that the emptiest
+ * circle its owner has. Openings have to sit three steps apart now, so keeping
+ * away from everybody else's is no longer this helper's manners — it is the
+ * rule, and a square inside somebody's diamond is refused rather than merely
+ * unwise.
  */
 function quietMove(game: any, seat: number): { r: number; c: number } {
   const options: { r: number; c: number; rank: number }[] = [];
@@ -74,9 +69,12 @@ function quietMove(game: any, seat: number): { r: number; c: number } {
     for (let c = 0; c < game.size; c++) {
       const cell = game.grid[r][c];
       if (game.phase === 'placement') {
-        if (cell.owner === null) {
-          const crowded = NEIGHBOURS.some(([dr, dc]) => game.grid[r + dr]?.[c + dc]?.owner != null);
-          options.push({ r, c, rank: crowded ? 1 : 0 });
+        // Openings must be three steps apart now, so an unplayable square is
+        // not merely a poor choice — the server will not take it. The rule
+        // guarantees a legal square exists for every seat on every board size,
+        // so nothing is lost by dropping the rest.
+        if (cell.owner === null && !placementBlocked(game, r, c)) {
+          options.push({ r, c, rank: 0 });
         }
       } else if (cell.owner === seat) {
         options.push({ r, c, rank: cell.dots });
@@ -660,11 +658,16 @@ async function staleGraceChecks() {
       continue; // the host opens; deal again
     }
 
-    // The opener starts next to the host and takes their circle on the first
-    // tap of the game; the third player opens in the far corner, out of reach.
+    // Openings sit three steps apart, so nobody's circle can be taken on the
+    // first tap of the game any more. The host opens in the corner and the
+    // opener three steps off it, which is as close as the rules allow and puts
+    // the opener's own first blast on (1,1) — the one square that is a step from
+    // both circles the host's opening burst leaves behind. Three taps to carry
+    // it to four, and that blast takes them both at once. The third player opens
+    // in the far corner and is never involved.
     const third = [0, 1, 2].find((s) => s !== 0 && s !== opener)!;
     const spot: Record<number, { r: number; c: number }> = {
-      [opener]: { r: 0, c: 1 },
+      [opener]: { r: 2, c: 1 },
       0: { r: 0, c: 0 },
       [third]: { r: 6, c: 6 },
     };
@@ -685,11 +688,49 @@ async function staleGraceChecks() {
       await boardFree(done);
       game = done.game;
     }
-    const hitP = waitFor(host, 'game:update', (u) => u.reason === 'move');
-    await emitAck(socks[opener], 'game:move', { r: 0, c: 1 });
-    const hit = await hitP;
-    await boardFree(hit);
-    game = hit.game;
+    /**
+     * Knocking the host out, now that it takes more than one tap. Every seat
+     * plays a scripted line, opening with a tap on its own three-dot circle —
+     * which bursts, and for the host leaves circles on (0,1) and (1,0). After
+     * that the opener carries (1,1) up to four, the host keeps both of its
+     * circles short of bursting again, and the third player pushes dots around
+     * its own corner. Four turns each, and the opener's last one takes the
+     * host's two remaining circles in a single blast.
+     */
+    const line: Record<number, { r: number; c: number }[]> = {
+      [opener]: [
+        { r: 2, c: 1 },
+        { r: 1, c: 1 },
+        { r: 1, c: 1 },
+        { r: 1, c: 1 },
+      ],
+      0: [
+        { r: 0, c: 0 },
+        { r: 0, c: 1 },
+        { r: 1, c: 0 },
+        { r: 0, c: 1 },
+      ],
+      [third]: [
+        { r: 6, c: 6 },
+        { r: 5, c: 6 },
+        { r: 6, c: 5 },
+        { r: 5, c: 6 },
+      ],
+    };
+    const taken: Record<number, number> = { [opener]: 0, 0: 0, [third]: 0 };
+    // A cap rather than a condition on its own: the line ends the moment the
+    // host is out, and a game that has not got there in twelve turns has gone
+    // wrong somewhere and should say so rather than run on.
+    for (let turn = 0; game.players[0].status === 'active' && turn < 12; turn++) {
+      const seat: number = game.currentTurn;
+      const at = line[seat][taken[seat]++];
+      if (!at) throw new Error(`the scripted line ran out for seat ${seat}`);
+      const upd = waitFor(host, 'game:update', (u) => u.reason === 'move');
+      await emitAck(socks[seat], 'game:move', at);
+      const done = await upd;
+      await boardFree(done);
+      game = done.game;
+    }
     if (game.players[0].status !== 'eliminated') {
       for (const s of socks) s.disconnect();
       continue;

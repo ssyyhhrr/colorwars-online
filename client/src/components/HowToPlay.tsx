@@ -135,7 +135,7 @@ interface Step {
 const STEPS: Step[] = [
   {
     title: 'Claim your square',
-    body: 'On your first turn, tap any empty square. You get a circle with three dots in your colour.',
+    body: 'On your first turn, tap any empty square that isn’t too close to another player’s. You get a circle with three dots in your colour.',
     frames: PLACE,
     label: 'An empty board, then a three-dot circle appearing on it',
   },

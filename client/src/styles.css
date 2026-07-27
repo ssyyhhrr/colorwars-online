@@ -1074,6 +1074,18 @@ textarea {
   filter: brightness(0.96);
 }
 
+/* Squares closed to an opening because somebody has already opened within two
+   of them. An empty square gives no sign that it is playable, so a closed one
+   would be indistinguishable from an open one and would simply be tapped at.
+   Taken down rather than marked up: what wants pointing out is the shrinking
+   set of squares still available, and there is no colour here that could mean
+   anything else. Placement only — the class is never applied after that.
+   No hover rule: a closed square is neither clickable nor premovable, so it
+   keeps `.cell`'s default cursor and gains no brightness. */
+.cell.blocked {
+  background: #e2ddc6;
+}
+
 /* Lifted so its projectiles pass over neighbouring cells rather than under. */
 .cell.bursting {
   z-index: 5;
