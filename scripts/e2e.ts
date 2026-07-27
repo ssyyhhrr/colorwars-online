@@ -546,7 +546,23 @@ async function freePassChecks() {
    * produces the next one.
    */
   const watch = io(URL);
+  // The room tag says how many are watching without a seat, and everybody at
+  // the table is told the same number. Nobody is watching yet.
+  check('a room nobody is watching says so', made.room.spectators === 0);
+  const firstWatcher = waitFor(socks[0], 'room:update');
   await emitAck(watch, 'room:spectate', { code });
+  check('a watcher arriving is announced to the table', (await firstWatcher).spectators === 1);
+
+  const secondWatcher = waitFor(socks[0], 'room:update');
+  const watch2 = io(URL);
+  const seen = await emitAck(watch2, 'room:spectate', { code });
+  check('and so is the next', (await secondWatcher).spectators === 2);
+  check('who is handed the count as it stands', seen.room.spectators === 2);
+
+  const watcherGone = waitFor(socks[0], 'room:update');
+  watch2.emit('room:leave');
+  check('one leaving takes the count back down', (await watcherGone).spectators === 1);
+  watch2.disconnect();
 
   await drawOver();
   for (let i = 0; i < 4; i++) {
@@ -567,10 +583,17 @@ async function freePassChecks() {
   // --- walking out on your own turn ---
   const leaver: number = game.currentTurn;
   const leftP = waitFor(watch, 'game:update', (u) => u.reason === 'abandon');
+  // A seat emptying is a room change too, so the count rides out beside it —
+  // which is the moment to check the one thing it must not do.
+  const roomAfterLeave = waitFor(watch, 'room:update');
   socks[leaver].emit('room:leave');
   game = (await leftP).game;
   check('leaving on your turn hands it straight on', game.currentTurn !== leaver);
   check('and greys the seat', game.players[leaver].status === 'abandoned');
+  check(
+    'a greyed-out player is not counted as watching',
+    (await roomAfterLeave).spectators === 1,
+  );
   const backA = io(URL);
   const refusedA = await emitAck(backA, 'room:rejoin', { code, token: tokens[leaver] });
   check('there is no coming back from it, board unmoved or not', !refusedA.ok, refusedA.error);

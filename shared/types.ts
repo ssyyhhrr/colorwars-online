@@ -126,6 +126,17 @@ export interface RoomView {
    * before the board appears.
    */
   timeControlId: string | null;
+  /**
+   * How many people are watching without a seat. Everyone is sent the same
+   * number and it counts whoever is reading it, so two people in the same room
+   * never see different figures.
+   *
+   * Seatless watchers only. A player knocked out of the game is watching too in
+   * every ordinary sense of the word, but they are already on screen with their
+   * seat greyed — counting them here would report them twice, and would make the
+   * number jump on a knockout as though a stranger had walked in.
+   */
+  spectators: number;
 }
 
 export interface PauseInfo {

@@ -31,7 +31,15 @@ const RECONNECT_MS = 60_000;
  * costs the room nothing and they can walk back in through the front door.
  */
 const HOST_HOLD_MS = 60_000;
-const EMPTY_ROOM_TTL_MS = 5 * 60_000;
+/**
+ * How long a room nobody is connected to is kept before it is cleared away.
+ *
+ * Overridable only so a test can watch a room being torn down without sitting
+ * through five minutes of it — the same trick `COLORWARS_ANNOUNCE_PORT` plays.
+ * Nothing sets it in production, and an unset or unreadable value falls back to
+ * the real one rather than to zero.
+ */
+const EMPTY_ROOM_TTL_MS = Number(process.env.COLORWARS_EMPTY_ROOM_MS) || 5 * 60_000;
 
 interface RoomPlayer {
   id: string;
@@ -114,6 +122,16 @@ interface Room {
    * opens, and the move being played out in front of them.
    */
   clockHeldUntil: number;
+  /**
+   * The socket of everyone watching without a seat. A set of ids rather than a
+   * running total, so a socket counted twice — or let go twice — cannot drift
+   * the number: the only two operations are add and delete, and both are idempotent.
+   *
+   * Kept here rather than counted off the broadcast channel on demand, because
+   * `roomView` is synchronous and called from a dozen places, and socket.io's
+   * way of listing a room's sockets is not.
+   */
+  watchers: Set<string>;
 }
 
 const rooms = new Map<string, Room>();
@@ -171,6 +189,7 @@ function roomView(room: Room): RoomView {
       color: p.color,
     })),
     timeControlId: room.timeControl?.id ?? null,
+    spectators: room.watchers.size,
   };
 }
 
@@ -256,7 +275,19 @@ export function registerHandlers(io: Server, socket: Socket): void {
     if (room.emptyTimer) clearTimeout(room.emptyTimer);
     if (room.clockTimer) clearTimeout(room.clockTimer);
     room.clockTimer = null;
+    room.watchers.clear();
     rooms.delete(room.code);
+    /**
+     * Anyone still listening is watching a game that no longer exists. Their
+     * connection is perfectly healthy, so nothing else will ever tell them:
+     * every other broadcast goes through a room that has just been deleted, and
+     * a board left on screen with no way to move is indistinguishable from one
+     * where nobody happens to be moving.
+     *
+     * In practice this only ever reaches spectators — the room is only torn down
+     * once every seated player's socket has gone — which is exactly who needs it.
+     */
+    io.to(room.code).emit('room:closed');
   }
 
   /** Nobody holds the clock, and nothing is counting. */
@@ -453,6 +484,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       clockSince: null,
       clockTimer: null,
       clockHeldUntil: 0,
+      watchers: new Set(),
     };
     const player: RoomPlayer = {
       id: randomUUID(),
@@ -534,6 +566,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     socket.join(room.code);
     socket.data.roomCode = room.code;
     socket.data.playerId = undefined;
+    room.watchers.add(socket.id);
     // Arriving part-way through somebody's turn: bring the clocks up to now, or
     // they would start watching a turn that began minutes ago from the top.
     settleClock(room);
@@ -545,6 +578,10 @@ export function registerHandlers(io: Server, socket: Socket): void {
       pauses: pausesOf(room),
       hostId: room.hostId,
     });
+    // After the ack, not before: this reaches the arrival too, and until their
+    // own reply has landed they do not yet know they are watching — so the
+    // update would be read as though they were sitting at the table.
+    broadcastRoom(room);
   });
 
   socket.on('room:rejoin', (payload, cb) => {
@@ -819,8 +856,10 @@ export function registerHandlers(io: Server, socket: Socket): void {
     if (!room) return;
     if (!playerId) {
       // A spectator: never seated, so the game does not change — they just
-      // stop receiving broadcasts.
+      // stop receiving broadcasts. The room tag says how many are watching,
+      // though, so the table is told one fewer.
       if (explicit) socket.leave(room.code);
+      if (room.watchers.delete(socket.id)) broadcastRoom(room);
       return;
     }
     const player = room.players.find((p) => p.id === playerId);

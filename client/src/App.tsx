@@ -421,12 +421,21 @@ export default function App() {
       resetToHome('You were removed from the room');
     }
 
+    // The room has been torn down under us — everybody left and it was cleared
+    // away. Only a watcher can still be here to hear it, and what they have on
+    // screen is a board that will never change again.
+    function onRoomClosed() {
+      clearSession();
+      resetToHome('That room has closed');
+    }
+
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
     socket.on('room:update', onRoomUpdate);
     socket.on('game:started', onGameStarted);
     socket.on('game:update', onGameUpdate);
     socket.on('room:kicked', onKicked);
+    socket.on('room:closed', onRoomClosed);
 
     // The socket starts connecting the moment its module is imported, which is
     // before any of the above is listening. On a slow first render the handshake
@@ -444,6 +453,7 @@ export default function App() {
       socket.off('game:started', onGameStarted);
       socket.off('game:update', onGameUpdate);
       socket.off('room:kicked', onKicked);
+      socket.off('room:closed', onRoomClosed);
     };
   }, [followRoomLink, resetToHome, showToast]);
 
@@ -524,10 +534,14 @@ export default function App() {
           balances the footer at the bottom rather than riding on the board. */}
       {screen === 'game' && room && (
         <div className="game-top">
+          {/* The count stands in for the watcher's own `· watching`: they are
+              one of the number, so it says what the marker said and how much
+              company they have besides. Left off entirely at nought, so a game
+              nobody is watching reads exactly as it always did. */}
           <span className="room-tag">
             Room {room.code}
             {room.timeControlId && ` · ${timeControlLabel(room.timeControlId)}`}
-            {spectating && ' · watching'}
+            {room.spectators > 0 && ` · ${room.spectators} watching`}
           </span>
           <div className="top-actions">
             <button
