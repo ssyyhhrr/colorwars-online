@@ -872,19 +872,25 @@ textarea {
   font-size: 0.85rem;
 }
 
-/* The tag is not a flex container, so an inline eye would sit on the text
-   baseline and ride low against the digits. Its own inline-flex box centres the
-   two against each other; sizing the icon in `em` keeps it tracking the tag's
-   font size rather than a second number to be kept in step by hand. */
+/* An inline-flex box here would take its baseline from its first flex item —
+   the eye — and an icon has no baseline, so the browser synthesizes one from
+   the icon's bottom edge and the whole cluster rides high above the text. The
+   count is left as ordinary inline text on the tag's own baseline instead, and
+   only the icon is aligned, which no flexbox rule can then disturb. Sizing it
+   in `em` keeps it tracking the tag's font size rather than a second number to
+   be kept in step by hand; `nowrap` keeps the eye and its count on one line,
+   which the flex box used to guarantee for free. */
 .room-watchers {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  white-space: nowrap;
 }
 
 .room-watchers svg {
   width: 1em;
   height: 1em;
+  /* Centres the icon on the x-height band rather than parking it on the
+     baseline, so it reads as level with the digits beside it. */
+  vertical-align: middle;
+  margin-right: 4px;
 }
 
 /* Read out but not shown: for words an icon has taken the place of on screen.
