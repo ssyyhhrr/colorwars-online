@@ -887,9 +887,13 @@ textarea {
 .room-watchers svg {
   width: 1em;
   height: 1em;
-  /* Centres the icon on the x-height band rather than parking it on the
-     baseline, so it reads as level with the digits beside it. */
-  vertical-align: middle;
+  /* `middle` centres the icon on the x-height band, but the tag has no
+     lowercase in it — it is caps and digits — so the eye came out a tenth of an
+     em low, clearing the cap line by half a pixel while hanging three below the
+     baseline. Dropping the icon's bottom edge a little under the baseline
+     instead lands its centre on the cap band, which is what the eye is actually
+     read against, and keeps it inside the line box so the pill does not grow. */
+  vertical-align: -0.15em;
   margin-right: 4px;
 }
 
