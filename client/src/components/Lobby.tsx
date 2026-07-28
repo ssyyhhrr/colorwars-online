@@ -74,6 +74,18 @@ export default function Lobby({
                 puts this where it belongs in both cases. Hidden at zero: every
                 lobby starts at nothing, and a row of empty trophies before
                 anyone has played says less than no trophy at all. */}
+            {/* Two or more, never one: a "streak" of one is just a win, and the
+                trophy beside it is already saying that. Left of the trophy —
+                the run is the louder fact, and it reads first. */}
+            {p.streak >= 2 && (
+              <span
+                className="streak"
+                role="img"
+                aria-label={`${p.streak} wins in a row`}
+              >
+                🔥 {p.streak}
+              </span>
+            )}
             {p.wins > 0 && (
               <span
                 className="wins"

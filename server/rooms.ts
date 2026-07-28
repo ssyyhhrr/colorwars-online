@@ -87,6 +87,8 @@ interface RoomPlayer {
   forfeited: boolean;
   /** Games won in this room. Reset by nothing; it goes when the seat goes. */
   wins: number;
+  /** Games won in a row here. Any game they do not win puts it back to zero. */
+  streak: number;
 }
 
 interface Room {
@@ -211,6 +213,7 @@ function roomView(room: Room): RoomView {
       connected: p.socketId !== null,
       color: p.color,
       wins: p.wins,
+      streak: p.streak,
     })),
     timeControlId: room.timeControl?.id ?? null,
     spectators: room.watchers.size,
@@ -291,15 +294,22 @@ export function registerHandlers(io: Server, socket: Socket): void {
     const game = room.game;
     if (!game || game.phase !== 'ended' || room.resultRecorded) return;
     room.resultRecorded = true;
-    // Everybody dropped: the game is over and nobody took it.
-    if (game.winner === null) return;
-    const seated = game.players[game.winner];
-    const winner = room.players.find((p) => p.id === seated.id);
-    if (!winner) return;
-    winner.wins += 1;
+    // Everybody dropped and nobody took it — still a game none of them won, so
+    // it breaks every streak going even though it banks no win.
+    const seated = game.winner === null ? null : game.players[game.winner];
+    const winner = seated ? room.players.find((p) => p.id === seated.id) : undefined;
+    for (const p of room.players) {
+      if (p === winner) {
+        p.wins += 1;
+        p.streak += 1;
+      } else {
+        p.streak = 0;
+      }
+    }
     // The room view is what carries the tally, and nothing else sends one
     // during a game — without this the new total does not exist on any client
-    // until the host takes everyone back to the lobby.
+    // until the host takes everyone back to the lobby. Sent even when nobody
+    // won: the streaks that just went to zero are a change like any other.
     broadcastRoom(room);
   }
 
@@ -553,6 +563,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       paused: false,
       forfeited: false,
       wins: 0,
+      streak: 0,
     };
     room.players.push(player);
     room.hostId = player.id;
@@ -588,6 +599,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       paused: false,
       forfeited: false,
       wins: 0,
+      streak: 0,
     };
     room.players.push(player);
     socket.join(room.code);
@@ -777,8 +789,10 @@ export function registerHandlers(io: Server, socket: Socket): void {
       p.paused = false;
       p.forfeited = false;
     }
-    // Deliberately not `wins`: that is the one thing that carries between games
-    // in a room. This is only the flag saying this game's result is still open.
+    // Deliberately not `wins` or `streak`: those are the things that carry
+    // between games in a room, and `recordResult` is the only place either is
+    // ever written. This is only the flag saying this game's result is still
+    // open.
     room.resultRecorded = false;
     // Shuffled, so the turn order is drawn rather than inherited from who
     // happened to arrive first — and seat 0 opens, so the draw decides the

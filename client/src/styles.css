@@ -624,6 +624,7 @@ textarea {
    page refresh would be worse than a moment of grey. */
 .player-row.away .swatch,
 .player-row.away .player-name,
+.player-row.away .streak,
 .player-row.away .wins {
   opacity: 0.45;
 }
@@ -654,6 +655,17 @@ textarea {
   font-style: normal;
   color: #8a887e;
   font-weight: 600;
+}
+
+/* Left of the trophy, and warm where the trophy is grey: side by side in the
+   same colour the two would read as one pair of tallies, when only one of them
+   is a count. Tabular figures for the same reason `.wins` has them. */
+.streak {
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: #c9761f;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* Sits left of the Host and Kick badges, or hard right on a row with neither.

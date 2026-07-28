@@ -119,6 +119,13 @@ export interface LobbyPlayer {
    * of this table rather than of the person.
    */
   wins: number;
+  /**
+   * Games won in a row in this room, right now. Zeroed for everyone but the
+   * winner the moment a game ends, so it is a live state rather than a record —
+   * and, like `wins`, it belongs to the seat and goes when the seat goes.
+   * Sent raw at every value; who is worth a badge is the lobby's decision.
+   */
+  streak: number;
 }
 
 export interface RoomView {
