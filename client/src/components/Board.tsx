@@ -334,6 +334,15 @@ export default function Board({
   const me = myIndex >= 0 ? game.players[myIndex] : undefined;
 
   /**
+   * The phase this player's next turn falls in. The game's phase, except for
+   * somebody who has already opened while others are still opening: their next
+   * turn is the first of the game proper, so what they may line up is a circle
+   * of their own rather than an empty square. Placement is the only phase a
+   * seat is ever ahead of, so there is nothing else to fold in.
+   */
+  const myPhase: Phase = game.phase === 'placement' && me?.hasPlaced ? 'playing' : game.phase;
+
+  /**
    * The squares nobody may open on, keyed like everything else on this board.
    * Empty while play is under way — the restriction belongs to the opening and
    * goes the moment the last circle is down.
@@ -372,7 +381,7 @@ export default function Board({
       // Still the square they picked, and still a square they may play on. The
       // second is not implied by the first: an empty square lined up during the
       // opening is untouched but unplayable once everyone has opened.
-      targetable(game.grid[premove.r]?.[premove.c], game.phase, myIndex) &&
+      targetable(game.grid[premove.r]?.[premove.c], myPhase, myIndex) &&
       // Still open. A square picked before anybody had opened can be closed by
       // somebody else opening near it, which the plan has no answer to — so it
       // is dropped, exactly as it is when the square is taken outright.
@@ -447,12 +456,11 @@ export default function Board({
 
   // Anyone with a turn still to come may line one up — including the opening,
   // where the plan is a square to start on rather than a circle to grow. Not a
-  // watcher, who has no seat to play from; and not somebody who has already put
-  // their opening circle down, whose next turn is a different game entirely.
-  const canQueue =
-    !isEnded(game) &&
-    me?.status === 'active' &&
-    (game.phase !== 'placement' || !me.hasPlaced);
+  // watcher, who has no seat to play from. Somebody who has already put their
+  // opening circle down is included too: their next turn is the first of the
+  // game proper, and lining that up while the rest of the table opens is
+  // exactly what `myPhase` is for.
+  const canQueue = !isEnded(game) && me?.status === 'active';
   const myColor = me ? boardColor(me) : null;
 
   /** Pick this square for the next turn, or let it go if it is already picked. */
@@ -494,7 +502,7 @@ export default function Board({
           // choosing is a move for later, so it is the settled square that is
           // theirs to choose, not whatever a cascade is passing through now.
           const premovable =
-            canQueue && !clickable && targetable(game.grid[r][c], game.phase, myIndex) && !shut;
+            canQueue && !clickable && targetable(game.grid[r][c], myPhase, myIndex) && !shut;
           const premoved = premove?.r === r && premove?.c === c;
           const what =
             owner == null
