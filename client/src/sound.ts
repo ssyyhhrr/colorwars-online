@@ -141,6 +141,7 @@ export function captureVoices(wave: number): Voice[] {
 }
 
 const MUTE_KEY = 'colorwars-muted';
+const VOLUME_KEY = 'colorwars-volume';
 
 function storedMute(): boolean {
   try {
@@ -150,7 +151,32 @@ function storedMute(): boolean {
   }
 }
 
+/** The level to come back to when unmuted; never 0, or unmuting would be silent. */
+function storedVolume(): number {
+  try {
+    const raw = Number(localStorage.getItem(VOLUME_KEY));
+    // A missing, unparseable or out-of-range value means max — which is exactly
+    // what every player heard before there was a slider.
+    return raw > 0 && raw <= 1 ? raw : 1;
+  } catch {
+    return 1;
+  }
+}
+
 let muted = storedMute();
+let level = storedVolume();
+
+/**
+ * What the master gain should be sitting at. Squared rather than straight:
+ * Web Audio gain is linear amplitude and hearing is not, so on a straight
+ * mapping the useful range bunches into the left third of the track. Squared
+ * puts a genuine half-volume at mid-track. Never above 1 — the limiter below
+ * and the per-sound levels in LEVEL were balanced assuming that ceiling.
+ */
+function gain(): number {
+  return muted ? 0 : level * level;
+}
+
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
 /** Decoded once each and kept; the promise is the cache, so is the failure. */
@@ -171,7 +197,7 @@ function audio(): AudioContext | null {
   if (!Ctor) return null;
   ctx = new Ctor();
   master = ctx.createGain();
-  master.gain.value = muted ? 0 : 1;
+  master.gain.value = gain();
   // A gentle ceiling between the mixer and the speakers. Deep in a chain the
   // waves come close enough together to overlap, and whatever files end up here
   // may well be louder than the ones that came with it — this is what keeps the
@@ -245,9 +271,11 @@ function emit(name: Sound, rate: number, share: number): void {
     const src = ctx.createBufferSource();
     src.buffer = buf;
     src.playbackRate.value = rate;
-    const level = ctx.createGain();
-    level.gain.value = LEVEL[name] * share;
-    src.connect(level).connect(master);
+    // Named for what it is rather than `level`, which up here is the player's
+    // own setting.
+    const voice = ctx.createGain();
+    voice.gain.value = LEVEL[name] * share;
+    src.connect(voice).connect(master);
     src.start();
   });
 }
@@ -287,5 +315,42 @@ export function setMuted(next: boolean): void {
   }
   // `play` already refuses while muted, so this is only for whatever is
   // mid-flight — a long cascade cut off by the button rather than by its end.
-  if (ctx && master) master.gain.setTargetAtTime(next ? 0 : 1, ctx.currentTime, 0.015);
+  if (ctx && master) master.gain.setTargetAtTime(gain(), ctx.currentTime, 0.015);
+}
+
+/** The level the slider should sit at when it is not showing mute. */
+export function getVolume(): number {
+  return level;
+}
+
+/**
+ * Move the slider. Zero is mute rather than a level of its own: `level` is left
+ * where it was so that clicking the icon afterwards comes back to it, which a
+ * single stored number could not do — a player muted at reload would have
+ * nothing to return to.
+ */
+export function setVolume(next: number): void {
+  const want = Math.min(1, Math.max(0, next));
+  if (want <= 0) {
+    setMuted(true);
+    return;
+  }
+  level = want;
+  try {
+    localStorage.setItem(VOLUME_KEY, String(want));
+  } catch {
+    // A browser refusing storage is no reason to refuse the setting itself;
+    // it just will not be remembered past this page.
+  }
+  // Dragging off zero is an unmute: `setMuted` clears the flag, writes its key
+  // and ramps to the new level, which is everything wanted here. Only called
+  // when the flag is actually set, so a drag between two audible levels is not
+  // writing that key on every step of the way across.
+  if (muted) {
+    setMuted(false);
+    return;
+  }
+  // The same time constant the mute ramp uses, and for the same reason: it is
+  // what keeps a drag from zippering.
+  if (ctx && master) master.gain.setTargetAtTime(gain(), ctx.currentTime, 0.015);
 }

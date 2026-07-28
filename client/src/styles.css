@@ -942,10 +942,103 @@ textarea {
   align-items: center;
 }
 
-.btn.icon-btn svg {
+.btn.icon-btn svg,
+.btn.volume-icon svg {
   display: block;
   width: 1.15rem;
   height: 1.15rem;
+}
+
+/* The speaker and its track as one control. The pill carries the chrome the
+   button used to carry itself, so that where the track is hidden — touch
+   devices, below — what is left is the same icon button as before. */
+.volume {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 0 0;
+  border-radius: 10px;
+  background: #f1efe4;
+  box-shadow: inset 0 0 0 2px rgba(80, 78, 66, 0.16);
+  color: #6d6b61;
+}
+
+/* Bare inside the pill: no ground, no ring, but the same press feedback and
+   padding the icon button had on its own. */
+.btn.volume-icon {
+  background: none;
+  box-shadow: none;
+  padding: 5px 9px;
+  display: inline-flex;
+  align-items: center;
+}
+
+/* The track is painted entirely by the pseudo-elements below; the input itself
+   is only the box they sit in. */
+.volume-track {
+  width: 84px;
+  height: 16px;
+  appearance: none;
+  -webkit-appearance: none;
+  background: none;
+  cursor: pointer;
+}
+
+/* WebKit has no equivalent of ::-moz-range-progress, so the filled portion is
+   a hard-edged gradient stop driven by --filled, set inline from the same
+   `silent ? 0 : volume` the thumb reads. At 84px the fill is most of what makes
+   the track readable at a glance, so it is worth the custom property. */
+.volume-track::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    #6d6b61 0,
+    #6d6b61 var(--filled, 100%),
+    rgba(80, 78, 66, 0.22) var(--filled, 100%),
+    rgba(80, 78, 66, 0.22) 100%
+  );
+}
+
+.volume-track::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(80, 78, 66, 0.22);
+}
+
+.volume-track::-moz-range-progress {
+  height: 4px;
+  border-radius: 999px;
+  background: #6d6b61;
+}
+
+.volume-track::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: #6d6b61;
+  border: none;
+  /* Half the track minus half the thumb, to sit it on the centre line rather
+     than on top of the track — WebKit lays the thumb out from the track's top. */
+  margin-top: -4px;
+}
+
+.volume-track::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: #6d6b61;
+  border: none;
+}
+
+/* No global :focus-visible rule in this file, so the track states its own —
+   the same ring the colour swatches and time options use. The button inside
+   the pill keeps the UA default, exactly as it did before. */
+.volume-track:focus-visible {
+  outline: 3px solid #4a483f;
+  outline-offset: 2px;
 }
 
 .chips {
@@ -1627,5 +1720,21 @@ textarea {
 @media (max-width: 480px) and (pointer: coarse) {
   .app {
     --board: min(96vw, 56vh, calc(100vw - 32px));
+  }
+}
+
+/* Phones and tablets have volume keys of their own, and the row up there is
+   board-width — on a narrow screen there is no room for a track beside the room
+   tag and Leave. A width test would be wrong here: it also fires on a heavily
+   zoomed desktop, which has a mouse and plenty of room. The setting itself
+   still applies; only the control is absent, and what is left is the icon
+   button exactly as it was. */
+@media (pointer: coarse) {
+  .volume-track {
+    display: none;
+  }
+
+  .volume {
+    padding-right: 0;
   }
 }

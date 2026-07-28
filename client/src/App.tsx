@@ -15,7 +15,7 @@ import Game from './components/Game';
 import Home, { NAME_KEY } from './components/Home';
 import Lobby from './components/Lobby';
 import { socket } from './socket';
-import { isMuted, play, preload, setMuted } from './sound';
+import { getVolume, isMuted, play, preload, setMuted, setVolume } from './sound';
 
 const SESSION_KEY = 'colorwars-session';
 
@@ -34,6 +34,22 @@ const SESSION_KEY = 'colorwars-session';
  * other way needs no wait at all: connection restored, banner gone.
  */
 const OFFLINE_GRACE_MS = 1500;
+
+/**
+ * The keys a range input answers to by moving its thumb. Used to tell a
+ * committed keyboard adjustment from the key-up of the Tab that arrived on the
+ * control in the first place, which would otherwise play a sample for nothing.
+ */
+const VOLUME_KEYS = new Set([
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'ArrowDown',
+  'PageUp',
+  'PageDown',
+  'Home',
+  'End',
+]);
 
 interface Session {
   code: string;
@@ -121,6 +137,10 @@ export default function App() {
   // Mirrored into state only so the button can redraw itself; the sounds read
   // the setting straight off the module, which is also what remembers it.
   const [silent, setSilent] = useState(isMuted);
+  // Same again for the level, and for the same reason: the slider has to be
+  // able to redraw itself. This is the level to come back to, never 0 — the
+  // thumb sits at `silent ? 0 : volume`.
+  const [volume, setVolumeState] = useState(getVolume);
 
   const seqRef = useRef(0);
   // The socket handlers are attached once, so they read this instead of the
@@ -545,6 +565,23 @@ export default function App() {
     const next = !silent;
     setMuted(next);
     setSilent(next);
+    // Unmuting is a level change like any other and should be heard at the
+    // level it lands on; muting obviously should not be.
+    if (!next) play('move');
+  };
+
+  // Dragging to zero is a mute, not a level: the remembered level stays where
+  // it was so the icon has somewhere to come back to.
+  const chooseVolume = (next: number) => {
+    setVolume(next);
+    setVolumeState(next > 0 ? next : volume);
+    setSilent(next <= 0);
+  };
+
+  // One click on release, so the level just chosen can be judged — skipped when
+  // the answer is silence, since that is the point of zero.
+  const sampleVolume = () => {
+    if (!silent) play('move');
   };
 
   let pageBg = NEUTRAL_PAGE;
@@ -600,34 +637,66 @@ export default function App() {
             )}
           </span>
           <div className="top-actions">
-            <button
-              className="btn tiny subtle icon-btn"
-              onClick={toggleSound}
-              aria-pressed={silent}
-              aria-label={silent ? 'Turn sound on' : 'Turn sound off'}
-              title={silent ? 'Sound off' : 'Sound on'}
+            {/* The speaker and its track as one control: the icon stays a
+                one-click mute where it always was, and the track beside it
+                says — and sets — how loud. Hidden on touch, where the hardware
+                keys already do this; see styles.css. */}
+            <div
+              className="volume"
+              style={{ '--filled': `${(silent ? 0 : volume) * 100}%` } as React.CSSProperties}
             >
-              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                <path d="M4 9.5h3.2L11.5 6v12L7.2 14.5H4z" fill="currentColor" />
-                {silent ? (
-                  <path
-                    d="M15 9.5 20 14.5 M20 9.5 L15 14.5"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.9"
-                    strokeLinecap="round"
-                  />
-                ) : (
-                  <path
-                    d="M14.5 9.6a3.4 3.4 0 0 1 0 4.8 M17.3 7.2a7 7 0 0 1 0 9.6"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.9"
-                    strokeLinecap="round"
-                  />
-                )}
-              </svg>
-            </button>
+              <button
+                className="btn tiny volume-icon"
+                onClick={toggleSound}
+                aria-pressed={silent}
+                aria-label={silent ? 'Turn sound on' : 'Turn sound off'}
+                title={silent ? 'Sound off' : 'Sound on'}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M4 9.5h3.2L11.5 6v12L7.2 14.5H4z" fill="currentColor" />
+                  {silent ? (
+                    <path
+                      d="M15 9.5 20 14.5 M20 9.5 L15 14.5"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.9"
+                      strokeLinecap="round"
+                    />
+                  ) : (
+                    <path
+                      d="M14.5 9.6a3.4 3.4 0 0 1 0 4.8 M17.3 7.2a7 7 0 0 1 0 9.6"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.9"
+                      strokeLinecap="round"
+                    />
+                  )}
+                </svg>
+              </button>
+              {/* React maps a range's `onChange` onto the native `input` event —
+                  `range` is in its supportedInputTypes — so it fires on every
+                  step of a drag and there is no React prop for the native
+                  `change` at all. It therefore carries the level (and is the
+                  handler React wants on a controlled field), while the one
+                  sample that says how loud that is hangs off the release
+                  instead: pointer up, or the key up of a key that actually
+                  moved the thumb. One click per adjustment, none during the
+                  drag, and none when the answer is silence. */}
+              <input
+                className="volume-track"
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={silent ? 0 : volume}
+                onChange={(e) => chooseVolume(Number(e.currentTarget.value))}
+                onPointerUp={() => sampleVolume()}
+                onKeyUp={(e) => {
+                  if (VOLUME_KEYS.has(e.key)) sampleVolume();
+                }}
+                aria-label="Volume"
+              />
+            </div>
             {/* The host's way out of a game that should not have started, and
                 only while the openings are still being placed — after that the
                 board is a game in progress. Red rather than grey so it does not
