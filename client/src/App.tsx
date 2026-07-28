@@ -449,6 +449,12 @@ export default function App() {
       resetToHome('That room has closed');
     }
 
+    // The host called the game off. The room update right behind this puts us in
+    // the lobby; without the toast the board just vanishes, which reads as a fault.
+    function onAborted() {
+      showToast('The host aborted the game');
+    }
+
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
     socket.on('room:update', onRoomUpdate);
@@ -456,6 +462,7 @@ export default function App() {
     socket.on('game:update', onGameUpdate);
     socket.on('room:kicked', onKicked);
     socket.on('room:closed', onRoomClosed);
+    socket.on('room:aborted', onAborted);
 
     // The socket starts connecting the moment its module is imported, which is
     // before any of the above is listening. On a slow first render the handshake
@@ -474,6 +481,7 @@ export default function App() {
       socket.off('game:update', onGameUpdate);
       socket.off('room:kicked', onKicked);
       socket.off('room:closed', onRoomClosed);
+      socket.off('room:aborted', onAborted);
     };
   }, [followRoomLink, resetToHome, showToast]);
 
@@ -518,6 +526,14 @@ export default function App() {
   };
 
   const playAgain = () => socket.emit('game:playAgain');
+
+  // Only offered while the openings are still going down; the server holds that
+  // line as well, so a stale button is refused rather than obeyed.
+  const abortGame = () => {
+    socket.emit('game:abort', (res: any) => {
+      if (!res?.ok) showToast(res?.error ?? 'Could not abort the game');
+    });
+  };
 
   const leaveRoom = () => {
     socket.emit('room:leave');
@@ -612,6 +628,17 @@ export default function App() {
                 )}
               </svg>
             </button>
+            {/* The host's way out of a game that should not have started, and
+                only while the openings are still being placed — after that the
+                board is a game in progress. Red rather than grey so it does not
+                read as a second Leave: mis-hitting Leave forfeits. A spectator
+                has no `playerId`, and `hostId` is never empty, so the same guard
+                keeps it away from watchers. */}
+            {game?.phase === 'placement' && playerId === hostId && (
+              <button className="btn tiny danger" onClick={abortGame}>
+                Abort
+              </button>
+            )}
             <button className="btn tiny subtle" onClick={leaveRoom}>
               Leave
             </button>

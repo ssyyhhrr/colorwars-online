@@ -894,10 +894,12 @@ export function registerHandlers(io: Server, socket: Socket): void {
     }
   });
 
-  socket.on('game:playAgain', () => {
-    const room = currentRoom();
-    if (!room || currentPlayerId() !== room.hostId) return;
-    if (room.status !== 'ingame' || !room.game || room.game.phase !== 'ended') return;
+  /**
+   * Tear the game down and put the room back in the lobby. Shared by the host's
+   * "Back to lobby" at the end of a game and by an abort during placement: what
+   * has to be undone is the same either way, and it is not a short list.
+   */
+  function returnToLobby(room: Room): void {
     haltClock(room);
     // Whoever was still being waited for is being waited for in a game that no
     // longer exists. A grace period left running here outlives its own game:
@@ -911,6 +913,41 @@ export function registerHandlers(io: Server, socket: Socket): void {
     room.players = room.players.filter((p) => p.socketId !== null);
     reassignHost(room);
     broadcastRoom(room);
+  }
+
+  socket.on('game:playAgain', () => {
+    const room = currentRoom();
+    if (!room || currentPlayerId() !== room.hostId) return;
+    if (room.status !== 'ingame' || !room.game || room.game.phase !== 'ended') return;
+    returnToLobby(room);
+  });
+
+  /**
+   * The host calling the game off. Only while the openings are still going down:
+   * once everyone has placed, the board is a game in progress and pulling it out
+   * from under the table would be a way to wipe a game you are losing.
+   *
+   * `room.moves` is deliberately left where it is — it is a counter that must
+   * never repeat a value, and the placement taps that raised it are gone along
+   * with everybody's `leftAtMove`, filtered out with the players holding it.
+   */
+  socket.on('game:abort', (cb) => {
+    const reply = typeof cb === 'function' ? cb : () => {};
+    const room = currentRoom();
+    if (!room) return reply({ ok: false, error: 'Not in a room' });
+    if (currentPlayerId() !== room.hostId) {
+      return reply({ ok: false, error: 'Only the host can abort' });
+    }
+    if (room.status !== 'ingame' || !room.game || room.game.phase !== 'placement') {
+      return reply({ ok: false, error: 'The game is already under way' });
+    }
+    // Before the room update, so the toast is already up as the lobby appears.
+    // Not to the host: they know what they just did. Broadcast rather than sent
+    // seat by seat, so it reaches the watchers too — their board vanishes for
+    // the same reason and wants the same explanation.
+    socket.broadcast.to(room.code).emit('room:aborted');
+    returnToLobby(room);
+    reply({ ok: true });
   });
 
   socket.on('room:leave', () => handleDeparture(true));

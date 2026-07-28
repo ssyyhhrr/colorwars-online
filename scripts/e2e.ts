@@ -384,6 +384,7 @@ async function main() {
   await clockChecks();
   await freePassChecks();
   await staleGraceChecks();
+  await abortChecks();
 
   console.log(failures === 0 ? '\nE2E PASSED' : `\n${failures} FAILURES`);
   process.exit(failures === 0 ? 0 : 1);
@@ -898,6 +899,126 @@ async function staleGraceChecks() {
     for (const s of [...socks, dee]) s.disconnect();
     return;
   }
+}
+
+/**
+ * The host calling a game off. The window is exactly the placement phase: while
+ * the openings are still going down nobody has played a real move, so there is
+ * nothing to wipe — the moment the last one lands the board is a game in
+ * progress and the door shuts. That boundary is the whole feature, so it is
+ * tested from both sides.
+ */
+async function abortChecks() {
+  console.log('\n  ..  the host calling a game off');
+
+  // First room: who may abort, and until when.
+  const host = io(URL);
+  const bea = io(URL);
+  const made = await emitAck(host, 'room:create', { name: 'Abel' });
+  const code: string = made.code;
+  const beaJoin = await emitAck(bea, 'room:join', { code, name: 'Bea' });
+
+  const startedP = waitFor(host, 'game:started');
+  await emitAck(host, 'game:start');
+  let game = (await startedP).game;
+
+  // It is the host's game to call off and nobody else's, and a refusal must
+  // leave the game exactly where it was rather than half torn down.
+  const notHost = await emitAck(bea, 'game:abort');
+  check('a player cannot abort the game', !notHost.ok, notHost.error ?? '');
+  check(
+    'and the game they could not stop is still running',
+    (await emitAck(bea, 'room:lookup', { code })).status === 'ingame',
+  );
+
+  const { socks } = seating(game, [
+    { sock: host, playerId: made.playerId, token: made.token },
+    { sock: bea, playerId: beaJoin.playerId, token: beaJoin.token },
+  ]);
+
+  // Nothing may be played over the draw, so the openings wait it out.
+  await drawOver();
+  for (let i = 0; i < 2; i++) {
+    const seat: number = game.currentTurn;
+    const upd = waitFor(host, 'game:update', (u) => u.reason === 'move');
+    await emitAck(socks[seat], 'game:move', quietMove(game, seat));
+    const done = await upd;
+    await boardFree(done);
+    game = done.game;
+  }
+  check('every seat has placed', game.phase === 'playing');
+  const late = await emitAck(host, 'game:abort');
+  check('the host cannot abort once the last opening is down', !late.ok, late.error ?? '');
+  check(
+    'and the game goes on',
+    (await emitAck(bea, 'room:lookup', { code })).status === 'ingame',
+  );
+
+  host.disconnect();
+  bea.disconnect();
+
+  // Second room: the abort itself, with somebody away when it happens and
+  // somebody watching. Away first, so the room is held up for them — which the
+  // screen covers the button with, and the server does not.
+  const boss = io(URL);
+  const cid = io(URL);
+  const dee = io(URL);
+  const made2 = await emitAck(boss, 'room:create', { name: 'Boss' });
+  const code2: string = made2.code;
+  const cidJoin = await emitAck(cid, 'room:join', { code: code2, name: 'Cid' });
+  const deeJoin = await emitAck(dee, 'room:join', { code: code2, name: 'Dee' });
+
+  const started2 = waitFor(boss, 'game:started');
+  await emitAck(boss, 'game:start');
+  await started2;
+
+  const watcher = io(URL);
+  check('somebody is watching', (await emitAck(watcher, 'room:spectate', { code: code2 })).ok);
+
+  const pausedP = waitFor(boss, 'game:update', (u) => u.reason === 'pause');
+  dee.disconnect();
+  await pausedP;
+
+  let bossToldOwnAbort = false;
+  boss.on('room:aborted', () => {
+    bossToldOwnAbort = true;
+  });
+  const cidTold = waitFor(cid, 'room:aborted');
+  const watcherTold = waitFor(watcher, 'room:aborted');
+  const cidLobby = waitFor(cid, 'room:update', (v) => v.status === 'lobby');
+  const aborted = await emitAck(boss, 'game:abort');
+  check('the host aborts a game still being placed', aborted.ok, aborted.error ?? '');
+  await cidTold;
+  check('the other player is told why their board vanished', true);
+  await watcherTold;
+  check('and so is the watcher, whose board vanished for the same reason', true);
+  const lobby = await cidLobby;
+  check('everybody lands back in the lobby', lobby.status === 'lobby');
+  // A seat kept for somebody who is not there would be dealt into the next
+  // game as a phantom, and a phantom in seat 0 is a board nothing can free.
+  check(
+    'and the seat nobody was sitting in is gone',
+    lobby.players.length === 2 && !lobby.players.some((p: any) => p.id === deeJoin.playerId),
+  );
+  await sleep(100);
+  check('the host is not told what they just did', !bossToldOwnAbort);
+
+  // The grace period went with the game it belonged to, so the next one is not
+  // born already held up for a player who is not even in it.
+  const nextP = waitFor(cid, 'game:started');
+  const restart = await emitAck(boss, 'game:start');
+  check('a fresh game starts straight away', restart.ok, restart.error ?? '');
+  const next = (await nextP).game;
+  check('dealt only to the players still there', next.players.length === 2);
+  const { socks: nextSocks } = seating(next, [
+    { sock: boss, playerId: made2.playerId, token: made2.token },
+    { sock: cid, playerId: cidJoin.playerId, token: cidJoin.token },
+  ]);
+  await drawOver();
+  const played = await emitAck(nextSocks[0], 'game:move', quietMove(next, 0));
+  check('and it is a game that can actually be played', played.ok, played.error ?? '');
+
+  for (const s of [boss, cid, dee, watcher]) s.disconnect();
 }
 
 main().catch((err) => {
