@@ -569,7 +569,10 @@ export default function Board({
                   down almost onto the circle's rim — it reads as an outline
                   around it rather than disappearing behind it. */}
               {premoved && myColor && (
-                <span className="premove" style={{ '--pre': myColor } as React.CSSProperties} />
+                <span
+                  className={`premove${marked ? ' inside' : ''}`}
+                  style={{ '--pre': myColor } as React.CSSProperties}
+                />
               )}
 
               {burst &&

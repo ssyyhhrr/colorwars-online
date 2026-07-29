@@ -1202,6 +1202,23 @@ textarea {
      both at once. Finer, because it is a dashed line rather than a solid band —
      and a dash pattern as heavy as the ring turns to mush on a small square. */
   --pre-ring: max(2px, min(3px, calc(26px / var(--size))));
+  /* The cell's own width and corner radius, resolved to lengths. A percentage
+     radius resolves against the box it is set on, so an inset element given
+     `border-radius: inherit` inherits the percentage and comes out 26% wide at
+     the corners — which is what the dashed ring's corners looked like. Stated
+     here as a length so the ring can be given a radius that is genuinely
+     concentric with the square's.
+
+     The board is `--board` wide with `--size` columns and one fewer gaps
+     between them, so a cell is what is left over, split evenly. */
+  --cell: calc(
+    (var(--board, min(620px, 94vw)) - (var(--size) - 1) * var(--gap)) / var(--size)
+  );
+  --cell-r: calc(var(--cell) * 0.18);
+  /* Between the two rings on the one square that carries both. Scaled off the
+     board like its neighbours: a flat 2px is most of a --pre-ring on an
+     eleven-wide board. */
+  --pre-gap: max(1px, min(2px, calc(16px / var(--size))));
   display: grid;
   gap: var(--gap);
   width: var(--board, min(620px, 94vw));
@@ -1211,7 +1228,7 @@ textarea {
   position: relative;
   aspect-ratio: 1;
   background: #f6f3e4;
-  border-radius: 18%;
+  border-radius: var(--cell-r);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1311,13 +1328,45 @@ textarea {
  */
 .premove {
   position: absolute;
-  inset: var(--ring);
+  /* Right on the square's edge. It only steps inside when there is a last-move
+     ring there to make room for — see `.premove.inside` — which keeps the
+     dashes clear of the circle's rim on a crowded board, where they used to
+     land on it. */
+  inset: 0;
   border: var(--pre-ring) dashed var(--pre);
-  border-radius: inherit;
+  border-radius: var(--cell-r);
   pointer-events: none;
   animation:
     premove-in 0.2s cubic-bezier(0.2, 0.8, 0.3, 1),
     premove-wait 1.5s ease-in-out 0.2s infinite;
+  /* Longhands rather than the `inset` shorthand: the shorthand is specified to
+     expand here, but there is nothing to be gained by relying on it. */
+  transition:
+    top 0.2s ease,
+    right 0.2s ease,
+    bottom 0.2s ease,
+    left 0.2s ease,
+    border-radius 0.2s ease;
+}
+
+/*
+ * The square carries the last-move ring as well — a player lining up the very
+ * circle they have just played. The dashed ring steps inside the solid one with
+ * a gap between, so the two read as two marks rather than as one thick band.
+ *
+ * The radius is worked out rather than inherited, so the ring's corners stay
+ * concentric with the square's; see `--cell-r`.
+ *
+ * Comes off again when the last move moves on, which is why the ring is given a
+ * transition: in a two-player game that happens on every premove of your own
+ * square, and a mark that breathes to say it is waiting should not also snap to
+ * a new size for something the player did not do. It is never put back on while
+ * a premove lives — the only tap that could bring the last-move mark here is
+ * your own, and that clears the premove outright.
+ */
+.premove.inside {
+  inset: calc(var(--ring) + var(--pre-gap));
+  border-radius: calc(var(--cell-r) - var(--ring) - var(--pre-gap));
 }
 
 /* Only a `from`, so it settles at the element's own size and opacity and hands
@@ -1661,6 +1710,8 @@ textarea {
      takes — precisely the sort of thing this setting is asking to be spared. */
   .premove {
     animation: none;
+    /* Same again for the step inward and back out. */
+    transition: none;
   }
 }
 
