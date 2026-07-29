@@ -942,8 +942,7 @@ textarea {
   align-items: center;
 }
 
-.btn.icon-btn svg,
-.btn.volume-icon svg {
+.btn.icon-btn svg {
   display: block;
   width: 1.15rem;
   height: 1.15rem;
@@ -955,7 +954,7 @@ textarea {
 .volume {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   padding: 0 8px 0 0;
   border-radius: 10px;
   background: #f1efe4;
@@ -963,14 +962,24 @@ textarea {
   color: #6d6b61;
 }
 
-/* Bare inside the pill: no ground, no ring, but the same press feedback and
-   padding the icon button had on its own. */
+/* Bare inside the pill: no ground, no ring, but the same press feedback the
+   icon button had on its own. The pill has no height of its own — the button
+   sets it — so the larger mark below is paid for out of the padding, 2px a
+   side, leaving the box the same 36.4 x 28.4 it was at 1.15rem and 5px 9px. */
 .btn.volume-icon {
   background: none;
   box-shadow: none;
-  padding: 5px 9px;
+  padding: 3px 7px;
   display: inline-flex;
   align-items: center;
+}
+
+/* Bigger than the icon buttons beside it: this one is read at a glance for
+   whether sound is on, and it is the whole control on touch. */
+.btn.volume-icon svg {
+  display: block;
+  width: 1.4rem;
+  height: 1.4rem;
 }
 
 /* The track is painted entirely by the pseudo-elements below; the input itself
