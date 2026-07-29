@@ -12,6 +12,13 @@ export interface GamePlayer {
   name: string;
   status: PlayerStatus;
   hasPlaced: boolean;
+  /**
+   * They have taken a turn in the playing phase. Mirrors `hasPlaced`, which
+   * only ever covers the opening. Read by the comeback callout: "behind" means
+   * nothing until everybody has had a go, and until then the seat that has not
+   * moved yet is trivially last.
+   */
+  hasMoved: boolean;
   /** Index into PLAYER_COLORS. Chosen in the lobby, so not the seat number. */
   color: number;
 }
@@ -101,10 +108,31 @@ export interface ExplosionStep {
   updates: CellUpdate[];
 }
 
+export type CalloutKind = 'bang' | 'not-enough' | 'let-back-in';
+
+/**
+ * A short piece of text thrown off a player's chip. The server decides what
+ * happened and whose it is; the client decides what it says and when in the
+ * cascade it appears.
+ */
+export interface Callout {
+  /** Whose chip it lands on — always the mover, for all three kinds today. */
+  seat: number;
+  kind: CalloutKind;
+  /**
+   * Which wave of the chain it belongs to, as an index into the move's `steps`.
+   * The board shows it at the moment that wave's projectiles land. `null` means
+   * it belongs to the move as a whole and lands when the board comes free, at
+   * `moveShowMs(steps.length)`.
+   */
+  step: number | null;
+}
+
 export interface MoveBroadcast {
   playerIndex: number;
   tap: CellUpdate;
   steps: ExplosionStep[];
+  callouts: Callout[];
 }
 
 export interface LobbyPlayer {

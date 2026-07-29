@@ -1058,6 +1058,54 @@ textarea {
   padding: 5px 12px 5px 7px;
   font-size: 0.85rem;
   transition: transform 0.2s ease, box-shadow 0.2s ease;
+  /* The anchor a callout rises from. */
+  position: relative;
+}
+
+/* Thrown off a chip when a move does something worth naming. Absolutely
+   positioned and non-interactive, so it never moves the chip or its row, and
+   never blocks the kick button behind it.
+
+   Nothing stacks these explicitly: each one rises for its whole life, so an
+   older one is always higher than a newer one and a run of them forms a column
+   on its own. 44px over 1100ms puts ~25px between two waves 640ms apart, which
+   clears the line box — and there is no index to reshuffle when the oldest
+   expires, so the survivors never jump. */
+.callout {
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  margin-bottom: 2px;
+  pointer-events: none;
+  white-space: nowrap;
+  font-weight: 900;
+  font-size: 0.95rem;
+  color: var(--callout);
+  /* The page behind is the mover's own page tint while their move is playing
+     out, which is the same hue as the text — so the contrast is the halo's job
+     rather than the colour's. */
+  text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 8px rgba(255, 255, 255, 0.9);
+  z-index: 3;
+  animation: callout-rise 1100ms ease-out forwards;
+}
+
+@keyframes callout-rise {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.85);
+  }
+  15% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1.06);
+  }
+  30% {
+    opacity: 1;
+    transform: translate(-50%, -6px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -44px) scale(1);
+  }
 }
 
 .chip .swatch {
@@ -1712,6 +1760,14 @@ textarea {
     animation: none;
     /* Same again for the step inward and back out. */
     transition: none;
+  }
+
+  /* Unlike the premove ring and the last-move ring, these go altogether. They
+     are flavour rather than information — everything they comment on is already
+     on the board and in the chip counts — so there is nothing to keep once the
+     movement is taken away. */
+  .callout {
+    display: none;
   }
 }
 

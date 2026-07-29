@@ -1,7 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { GREY, colorFor } from '../../../shared/colors';
 import { cellCounts, seatOf } from '../../../shared/game';
-import type { ClockState, GameState, LobbyPlayer, PauseInfo } from '../../../shared/types';
+import type {
+  Callout,
+  CalloutKind,
+  ClockState,
+  GameState,
+  LobbyPlayer,
+  PauseInfo,
+} from '../../../shared/types';
 import type { MoveEvent } from '../App';
 import { RESULT_BEAT_MS, play } from '../sound';
 import Board from './Board';
@@ -125,6 +132,24 @@ function ClockReadout({
   );
 }
 
+/** How long a callout is on screen, matching `callout-rise` in the stylesheet. */
+const CALLOUT_MS = 1100;
+
+/**
+ * The words. The server ships what happened and whose it was; every sentence a
+ * player actually reads is assembled here, as the turn banner below is.
+ */
+const CALLOUT_TEXT: Record<CalloutKind, string> = {
+  bang: 'BANG!',
+  'not-enough': 'Not enough!',
+  'let-back-in': 'Let back in!',
+};
+
+interface LiveCallout extends Callout {
+  /** Distinct per instance: several identical BANGs are on screen at once. */
+  id: number;
+}
+
 export default function Game({
   game,
   moveEvent,
@@ -165,6 +190,30 @@ export default function Game({
   // worth saying in words: a first premove is easily set by accident, and the
   // way back out of one is not something the board can show on its own.
   const [premoveSet, setPremoveSet] = useState(false);
+  // The text currently rising off the chips. Board decides when each one is
+  // due, since it is the one place that knows when a wave lands on screen.
+  const [callouts, setCallouts] = useState<LiveCallout[]>([]);
+  const calloutId = useRef(0);
+  const calloutTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  const showCallout = useCallback((c: Callout) => {
+    const id = ++calloutId.current;
+    setCallouts((live) => [...live, { ...c, id }]);
+    // Expires on its own rather than being cleared with the board: one already
+    // on screen when a cascade is cut short is mid-flight, and yanking it reads
+    // as a bug. Only the ones that had not fired yet are cancelled, which Board
+    // does by tearing down its own timers.
+    calloutTimers.current.push(
+      setTimeout(() => setCallouts((live) => live.filter((x) => x.id !== id)), CALLOUT_MS),
+    );
+  }, []);
+
+  useEffect(
+    () => () => {
+      for (const t of calloutTimers.current) clearTimeout(t);
+    },
+    [],
+  );
   // A decided game is not announced until the board has got there. The result
   // arrives with the move that produced it, so without this the winner is named
   // over the top of a cascade still crossing the screen. An ending that carries
@@ -279,6 +328,21 @@ export default function Game({
                   revealing={revealing}
                 />
               )}
+              {/* Last, so it paints over the chip's own contents rather than
+                  under them. Absolutely positioned, so it takes no room in the
+                  row however many are up at once. */}
+              {callouts
+                .filter((co) => co.seat === i)
+                .map((co) => (
+                  <span
+                    key={co.id}
+                    className="callout"
+                    style={{ '--callout': color.main } as React.CSSProperties}
+                    aria-hidden="true"
+                  >
+                    {CALLOUT_TEXT[co.kind]}
+                  </span>
+                ))}
             </div>
           );
         })}
@@ -297,6 +361,7 @@ export default function Game({
           onCell={onMove}
           onSettled={setSettledSeq}
           onPremove={setPremoveSet}
+          onCallout={showCallout}
         />
 
         {reveal && !ended && (

@@ -882,7 +882,12 @@ export function registerHandlers(io: Server, socket: Socket): void {
       room,
       gameUpdate(room, {
         reason: 'move',
-        move: { playerIndex: seat, tap: outcome.tap!, steps: outcome.steps! },
+        move: {
+          playerIndex: seat,
+          tap: outcome.tap!,
+          steps: outcome.steps!,
+          callouts: outcome.callouts ?? [],
+        },
         ...(dropped.length ? { abandonedPlayer: dropped[0] } : null),
       }),
     );

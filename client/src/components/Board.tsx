@@ -1,5 +1,12 @@
 ﻿import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Cell, CellUpdate, GamePlayer, GameState, Phase } from '../../../shared/types';
+import type {
+  Callout,
+  Cell,
+  CellUpdate,
+  GamePlayer,
+  GameState,
+  Phase,
+} from '../../../shared/types';
 import { isEnded, isMiddle, placementBlocked } from '../../../shared/game';
 // A circle going off takes two beats: its dots turn into a square, then the
 // corners are thrown at the neighbours. Every explosion gets both, whether a
@@ -99,6 +106,7 @@ export default function Board({
   onCell,
   onSettled,
   onPremove,
+  onCallout,
 }: {
   game: GameState;
   moveEvent: MoveEvent | null;
@@ -113,6 +121,12 @@ export default function Board({
   onSettled?: (seq: number) => void;
   /** A move is lined up, or is no longer — so the banner can say so. */
   onPremove?: (armed: boolean) => void;
+  /**
+   * A callout has reached the moment it belongs to. Board owns the timing
+   * because it is the one place that knows when a wave lands on screen; the
+   * chips are Game's, so the text itself is drawn there.
+   */
+  onCallout?: (c: Callout) => void;
 }) {
   const [grid, setGrid] = useState<Cell[][]>(() => cloneGrid(game.grid));
   // Every circle going off in the current wave, keyed by square. A wave fires
@@ -254,6 +268,16 @@ export default function Board({
       setDotMoveMs(Math.round(squareUp * 0.94));
       const color = colorFor(game.players[move.playerIndex].color).main;
 
+      // Sorted into the moments they belong to before any timer is set: a wave
+      // callout rides the landing of its wave, and one with no wave waits for
+      // the board to come free.
+      const byStep = new Map<number, Callout[]>();
+      const onSettleCallouts: Callout[] = [];
+      for (const co of move.callouts ?? []) {
+        if (co.step === null) onSettleCallouts.push(co);
+        else (byStep.get(co.step) ?? byStep.set(co.step, []).get(co.step)!).push(co);
+      }
+
       steps.forEach((step, i) => {
         const launchAt = lead + i * perStep;
         // The whole wave empties together and throws together.
@@ -291,6 +315,17 @@ export default function Board({
         timers.current.push(
           setTimeout(() => playCapture(i), lead + flyMs + i * perSound),
         );
+
+        // On the landing too, the same instant as the sound: what the callout
+        // is naming is the fat projectile arriving, not the circle emptying.
+        const due = byStep.get(i);
+        if (due?.length) {
+          timers.current.push(
+            setTimeout(() => {
+              for (const co of due) onCallout?.(co);
+            }, launchAt + flyMs),
+          );
+        }
       });
 
       // The last blast has landed and the board is the next player's. One
@@ -306,6 +341,7 @@ export default function Board({
             setLanded(NOWHERE);
             settle(false);
             onSettled?.(seq);
+            for (const co of onSettleCallouts) onCallout?.(co);
           },
           lead + steps.length * perStep + SETTLE_MS,
         ),
@@ -327,7 +363,7 @@ export default function Board({
       }
       timers.current.push(setTimeout(() => settle(false), left));
     }
-  }, [moveEvent, game, myIndex]);
+  }, [moveEvent, game, myIndex, onCallout]);
 
   useEffect(() => clearTimers, []);
 

@@ -2,3 +2,8 @@ node_modules/
 client/dist/
 *.log
 .DS_Store
+
+# What `npm run e2e:browser` leaves behind — traces, and the screenshots the
+# callout spec takes. Evidence from a run rather than part of the suite.
+test-results/
+playwright-report/
