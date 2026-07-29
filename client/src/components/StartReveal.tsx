@@ -65,7 +65,24 @@ export default function StartReveal({
   spin: number;
   onDone: () => void;
 }) {
-  const winner = game.currentTurn;
+  /**
+   * Whose slice the needle stops on, fixed when the wheel first appears.
+   *
+   * Deliberately not re-read from `game.currentTurn` on later renders, for the
+   * same reason `onDone` below is held in a ref. The draw has to last exactly
+   * `REVEAL_TOTAL_MS` because that is the window the server holds the opening
+   * clock over — and the server fixes that window at `game:start` and never
+   * extends it. Walking out has no grace period, so a seat leaving mid-draw
+   * hands the turn on at once; read live, that would move the landing, re-arm
+   * the timers below from zero, and leave the wheel up for another full spin
+   * after the clock had already started on somebody who cannot reach the board.
+   *
+   * The wheel is a record of what was drawn, so it goes on showing what was
+   * drawn. Somebody leaving during it is announced the way every other
+   * departure is — their chip greys and the table is told.
+   */
+  const winnerRef = useRef(game.currentTurn);
+  const winner = winnerRef.current;
   const n = game.players.length;
   const seg = 360 / n;
   const fit = nameFit(n);
