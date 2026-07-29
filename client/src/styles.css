@@ -1068,9 +1068,14 @@ textarea {
 
    Nothing stacks these explicitly: each one rises for its whole life, so an
    older one is always higher than a newer one and a run of them forms a column
-   on its own. 44px over 1100ms puts ~25px between two waves 640ms apart, which
-   clears the line box — and there is no index to reshuffle when the oldest
-   expires, so the survivors never jump. */
+   on its own. There is no index to reshuffle when the oldest expires, so the
+   survivors never jump.
+
+   The rise is 28px because that is all the room there is: the chips row sits
+   about 50px down the page, and once the text's own line box and the 2px gap
+   are taken off, a taller climb finishes with the word sliced in half by the
+   top of the window. It still leaves ~27px between two waves 640ms apart,
+   which clears the line box. */
 .callout {
   position: absolute;
   left: 50%;
@@ -1100,11 +1105,11 @@ textarea {
   }
   30% {
     opacity: 1;
-    transform: translate(-50%, -6px) scale(1);
+    transform: translate(-50%, -4px) scale(1);
   }
   100% {
     opacity: 0;
-    transform: translate(-50%, -44px) scale(1);
+    transform: translate(-50%, -28px) scale(1);
   }
 }
 
