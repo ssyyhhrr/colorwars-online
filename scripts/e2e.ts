@@ -385,6 +385,7 @@ async function main() {
   await freePassChecks();
   await staleGraceChecks();
   await abortChecks();
+  await kickChecks();
 
   console.log(failures === 0 ? '\nE2E PASSED' : `\n${failures} FAILURES`);
   process.exit(failures === 0 ? 0 : 1);
@@ -1019,6 +1020,71 @@ async function abortChecks() {
   check('and it is a game that can actually be played', played.ok, played.error ?? '');
 
   for (const s of [boss, cid, dee, watcher]) s.disconnect();
+}
+
+/**
+ * The host removing somebody mid-game, and it staying done.
+ *
+ * The in-game kick only reaches a player already inside their reconnect grace
+ * period, and it shares `resolveAbandon` with that grace simply running out —
+ * but the two must not end the same way. A grace period that expires is nobody
+ * deciding anything, so the seat is not forfeited; a kick is the host deciding,
+ * and a seat that could be kicked out of and walked back into is not a kick at
+ * all. It is also the only removal with no second chance behind it: resolving
+ * the abandon takes the target out of `room.disconnects`, which is the very
+ * thing the in-game branch tests, so a kick that does not stick cannot be
+ * repeated either.
+ */
+async function kickChecks() {
+  console.log('\n  ..  the host removing somebody');
+
+  const host = io(URL);
+  const bea = io(URL);
+  const cal = io(URL);
+  const made = await emitAck(host, 'room:create', { name: 'Boot' });
+  const code: string = made.code;
+  const beaJoin = await emitAck(bea, 'room:join', { code, name: 'Bea' });
+  await emitAck(cal, 'room:join', { code, name: 'Cal' });
+
+  const startedP = waitFor(host, 'game:started');
+  await emitAck(host, 'game:start');
+  const game = (await startedP).game;
+  const beaSeat: number = game.players.findIndex((p: any) => p.id === beaJoin.playerId);
+  await drawOver();
+
+  // Bea drops. Her first of the game, so the room holds everything for her.
+  const pausedP = waitFor(host, 'game:update', (u) => u.reason === 'pause');
+  bea.disconnect();
+  const paused = await pausedP;
+  check('a player drops and the room waits for them', paused.pauses.length === 1);
+
+  // The host does not want to wait out the minute.
+  const kickedP = waitFor(host, 'game:update', (u) => u.reason === 'abandon');
+  host.emit('room:kick', { playerId: beaJoin.playerId });
+  const kicked = await kickedP;
+  check(
+    'the host kicks them out of the game',
+    kicked.game.players[beaSeat].status === 'abandoned',
+    kicked.game.players[beaSeat].status,
+  );
+  check('and nobody is being waited for any more', kicked.pauses.length === 0);
+
+  // Back well inside the minute she would have had. Nothing has moved, so the
+  // board is exactly as she left it — the forfeit is the only thing standing
+  // between her and her old chair.
+  const bea2 = io(URL);
+  const back = await emitAck(bea2, 'room:rejoin', { code, token: beaJoin.token });
+  check('a kicked player cannot take their seat back', !back.ok, back.error ?? 'rejoin succeeded');
+
+  const watcher = io(URL);
+  const view = await emitAck(watcher, 'room:spectate', { code });
+  check(
+    'and the table still shows them out of the game',
+    view.game.players[beaSeat].status === 'abandoned',
+    view.game.players[beaSeat].status,
+  );
+
+  for (const s of [host, cal, bea2, watcher]) s.disconnect();
 }
 
 main().catch((err) => {

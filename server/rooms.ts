@@ -909,6 +909,14 @@ export function registerHandlers(io: Server, socket: Socket): void {
       removeFromLobby(room, target.id);
     } else if (room.disconnects.has(target.id)) {
       // In-game kick is only for players stuck in the reconnect grace period.
+      // Unlike that grace simply running out, this is the host removing
+      // somebody, and it has to stick. Without the forfeit the seat still
+      // passes every test in `room:rejoin` — nothing has moved, so
+      // `leftAtMove` is still `room.moves` — and they are back in their chair
+      // seconds later. A second kick could not touch them either: resolving
+      // the abandon takes them out of `room.disconnects`, and this branch with
+      // it.
+      target.forfeited = true;
       resolveAbandon(room, target.id);
     }
   });
