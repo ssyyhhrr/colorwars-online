@@ -828,6 +828,83 @@ textarea {
   color: #4a483f;
 }
 
+/* ---------- map shape ---------- */
+
+.map-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* The same three columns as the clock, which makes six shapes two neat rows. */
+.map-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+}
+
+/* Taller than a clock pill, because the picture sits above the name — so a
+   column rather than the pill's single line of text. Rounded as a tile rather
+   than a lozenge for the same reason: a 999px radius on something this tall is
+   a capsule. */
+.map-opt {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  background: #f6f3e4;
+  border: 2px solid transparent;
+  border-radius: 14px;
+  padding: 9px 6px;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: #6d6b61;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.map-opt:hover:not(.picked) {
+  background: #efebd8;
+}
+
+.map-opt.picked {
+  background: #fff;
+  border-color: #4a483f;
+  color: #4a483f;
+}
+
+.map-opt:focus-visible {
+  outline: 3px solid #4a483f;
+  outline-offset: 2px;
+}
+
+/* The how-to-play illustrations are a fixed 108px and stay that way; a preview
+   has to fit three to a row inside the lobby card, so it gets its own width and
+   a finer gap to match. */
+.mini-board.preview {
+  width: 100%;
+  max-width: 80px;
+  gap: 2px;
+}
+
+/* A hole, in a preview as on the real board: no tile, so whatever is behind
+   shows through and the silhouette is what is left. */
+.mini-cell.void {
+  background: none;
+}
+
+/* What everyone but the host sees, matching `.time-set` exactly. */
+.map-set {
+  font-weight: 800;
+  color: #4a483f;
+}
+
 /* Very narrow phones. A 5px ring would both crowd circles this small and claim
    more space between them than the card has to give, so it and the gap it needs
    come down together — which leaves the circles bigger than squeezing them
@@ -847,6 +924,13 @@ textarea {
      give, so "No clock" still fits on one line rather than being cut in half. */
   .time-opt {
     padding: 7px 6px;
+  }
+
+  /* Same three columns, same trade: the padding goes so the longer names still
+     sit on one line under their preview. */
+  .map-opt {
+    padding: 8px 3px;
+    gap: 5px;
   }
 }
 
@@ -1321,6 +1405,19 @@ textarea {
    keeps `.cell`'s default cursor and gains no brightness. */
 .cell.blocked {
   background: #e2ddc6;
+}
+
+/* Not part of the map at all. No tile: the page shows through, so the board
+   reads as a silhouette cut out of the grid rather than as a square board with
+   some squares marked. The page is tinted for whoever is on turn, so the holes
+   change colour as the turn passes — which is a consequence of drawing nothing
+   rather than a thing being drawn. It keeps its slot in the grid, or every row
+   below it would shift by a square; it is not a button, so there is nothing to
+   press, and this switches off the pointer for good measure. */
+.cell.void {
+  background: none;
+  pointer-events: none;
+  cursor: default;
 }
 
 /* Lifted so its projectiles pass over neighbouring cells rather than under. */

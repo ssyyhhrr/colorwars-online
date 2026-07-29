@@ -11,6 +11,12 @@ export interface MiniCell {
   dots: number;
   /** Ringed as a move lined up for later, the way the real board marks one. */
   premove?: boolean;
+  /**
+   * Not part of the map — a hole rather than a square. Drawn as nothing at all,
+   * exactly as the real board draws one, so a silhouette preview reads the same
+   * way the board it is previewing will.
+   */
+  void?: boolean;
 }
 
 /** One frame is a small grid; the board loops through them to animate a rule. */
@@ -36,11 +42,21 @@ export default function MiniBoard({
   frames,
   interval = 1400,
   label,
+  className,
+  decorative = false,
 }: {
   /** Defined at module scope by callers so the identity stays stable. */
   frames: MiniFrame[];
   interval?: number;
   label: string;
+  /** A modifier alongside `.mini-board`, for callers that want another size. */
+  className?: string;
+  /**
+   * Nothing here that the words beside it do not already say. Used by the map
+   * picker, where the tile carries the shape's name in text right underneath —
+   * announcing the grid as well would read the same answer out twice.
+   */
+  decorative?: boolean;
 }) {
   const [reduced] = useState(prefersReducedMotion);
   const [index, setIndex] = useState(0);
@@ -56,14 +72,17 @@ export default function MiniBoard({
 
   return (
     <div
-      className="mini-board"
+      className={`mini-board${className ? ` ${className}` : ''}`}
       style={{ gridTemplateColumns: `repeat(${grid[0].length}, 1fr)` }}
-      role="img"
-      aria-label={label}
+      role={decorative ? undefined : 'img'}
+      aria-label={decorative ? undefined : label}
+      aria-hidden={decorative || undefined}
     >
       {grid.map((row, r) =>
         row.map((c, i) => (
-          <div key={`${r}-${i}`} className="mini-cell">
+          // A hole still takes up its slot in the grid — leaving it out would
+          // shift every row below it — but has no tile and nothing inside.
+          <div key={`${r}-${i}`} className={`mini-cell${c.void ? ' void' : ''}`}>
             {c.color !== null && c.dots > 0 && (
               <span className="mini-circle" style={{ backgroundColor: colorFor(c.color).main }}>
                 {dotPositions(c.dots).map((dot, d, all) => (

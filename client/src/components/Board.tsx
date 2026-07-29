@@ -8,6 +8,7 @@ import type {
   Phase,
 } from '../../../shared/types';
 import { isEnded, isMiddle, placementBlocked } from '../../../shared/game';
+import { playableMask } from '../../../shared/mapShapes';
 // A circle going off takes two beats: its dots turn into a square, then the
 // corners are thrown at the neighbours. Every explosion gets both, whether a
 // player tapped it or a chain reached it, and however long the chain runs on.
@@ -66,13 +67,18 @@ function applyUpdates(grid: Cell[][], updates: CellUpdate[]): Cell[][] {
  * Which way a bursting circle throws. Taken from the board's edges rather than
  * from the squares that changed: two circles going off side by side each throw
  * into the other, and reading the result back would miss one of them.
+ *
+ * The map's holes are edges too — the chain drops a dot thrown into one exactly
+ * as it drops one thrown off the board — so a direction whose neighbour is not
+ * part of the map is left out here as well, or projectiles would fly into blanks
+ * and land on nothing.
  */
-function dirsFrom(r: number, c: number, size: number): Dir[] {
+function dirsFrom(r: number, c: number, size: number, mask: boolean[][]): Dir[] {
   const out: Dir[] = [];
-  if (r > 0) out.push('up');
-  if (r < size - 1) out.push('down');
-  if (c > 0) out.push('left');
-  if (c < size - 1) out.push('right');
+  if (r > 0 && mask[r - 1][c]) out.push('up');
+  if (r < size - 1 && mask[r + 1][c]) out.push('down');
+  if (c > 0 && mask[r][c - 1]) out.push('left');
+  if (c < size - 1 && mask[r][c + 1]) out.push('right');
   return out;
 }
 
@@ -199,6 +205,17 @@ export default function Board({
     timers.current = [];
   };
 
+  /**
+   * Which squares of the grid are actually part of the map. Derived from the
+   * game rather than sent with it — the mask is a pure function of the shape and
+   * the size and never changes once the board is dealt — and memoised because
+   * every square of every render asks it.
+   */
+  const playable = useMemo(
+    () => playableMask(game.shapeId, game.size),
+    [game.shapeId, game.size],
+  );
+
   useEffect(() => {
     if (moveEvent && moveEvent.seq !== lastSeq.current) {
       const seq = moveEvent.seq;
@@ -285,7 +302,7 @@ export default function Board({
         const wave = new Map<string, Burst>(
           step.exploded.map((e) => [
             cellKey(e.r, e.c),
-            { color, flyMs, dirs: dirsFrom(e.r, e.c, game.size), times: e.times },
+            { color, flyMs, dirs: dirsFrom(e.r, e.c, game.size, playable), times: e.times },
           ]),
         );
 
@@ -521,6 +538,15 @@ export default function Board({
       {grid.map((row, r) =>
         row.map((cell, c) => {
           const key = cellKey(r, c);
+          // Not part of the map. Drawn as nothing at all — no tile, so the page
+          // shows through and the board reads as a silhouette cut out of the
+          // grid. It still has to occupy its slot, or every row below it shifts
+          // by a square. Deliberately not a `<button>` and deliberately without
+          // a label: it is not a square, so it should be neither announced nor
+          // tabbed to.
+          if (!playable[r][c]) {
+            return <div key={key} className="cell void" aria-hidden="true" />;
+          }
           // Closed to an opening — either somebody has already opened within two
           // steps of it, or it is the middle, which is shut to everybody.
           // Neither played now nor lined up for later.

@@ -1,8 +1,40 @@
 import { PLAYER_COLORS, colorFor } from '../../../shared/colors';
+import { MAP_SHAPES, mapShapeLabel, playableMask } from '../../../shared/mapShapes';
 import { TIME_CONTROLS, timeControlLabel } from '../../../shared/timeControls';
 import type { RoomView } from '../../../shared/types';
 import { roomLink } from '../App';
 import { copyText } from '../clipboard';
+import MiniBoard, { type MiniFrame } from './MiniBoard';
+
+/**
+ * How wide every preview is drawn, whatever the room would actually deal.
+ *
+ * Nine because it is the one width every shape has a mask for, the heart
+ * included. Fixed rather than the size this room would deal, so the six tiles
+ * do not reshuffle themselves as people join and leave — the picker is about
+ * which silhouette you want, and the board's width is the player count's
+ * business, not the host's.
+ */
+const PREVIEW_SIZE = 9;
+
+/**
+ * The masks, drawn as bare boards. Built once at module scope: they are a pure
+ * function of the shape and never change, and `MiniBoard` only starts its
+ * animation loop when there is more than one frame — so a single frame here is
+ * a still picture with no timer behind it.
+ */
+const PREVIEWS: Record<string, MiniFrame[]> = Object.fromEntries(
+  MAP_SHAPES.map((shape) => [
+    shape.id,
+    [
+      playableMask(shape.id, PREVIEW_SIZE).map((row) =>
+        row.map((playable) =>
+          playable ? { color: null, dots: 0 } : { color: null, dots: 0, void: true },
+        ),
+      ),
+    ] as MiniFrame[],
+  ]),
+);
 
 export default function Lobby({
   room,
@@ -11,6 +43,7 @@ export default function Lobby({
   onKick,
   onColor,
   onTimeControl,
+  onMapShape,
   onLeave,
   onToast,
 }: {
@@ -20,6 +53,7 @@ export default function Lobby({
   onKick: (id: string) => void;
   onColor: (color: number) => void;
   onTimeControl: (id: string | null) => void;
+  onMapShape: (id: string) => void;
   onLeave: () => void;
   onToast: (msg: string) => void;
 }) {
@@ -161,6 +195,40 @@ export default function Lobby({
           /* Not theirs to set, but very much theirs to know: walking into a
              three-minute game expecting to think it over is a nasty surprise. */
           <p className="time-set">{timeControlLabel(room.timeControlId)}</p>
+        )}
+      </div>
+
+      <div className="map-pick">
+        <p className="pick-label" id="map-pick-label">
+          Map shape
+        </p>
+        {isHost ? (
+          /* Six tiles in two rows of three, the same grid the clock uses. Each
+             one is the mask itself rather than a drawing of it, so a shape can
+             never be previewed as something it no longer is. */
+          <div className="map-row" role="group" aria-labelledby="map-pick-label">
+            {MAP_SHAPES.map((shape) => (
+              <button
+                key={shape.id}
+                type="button"
+                aria-pressed={room.mapShapeId === shape.id}
+                className={`map-opt${room.mapShapeId === shape.id ? ' picked' : ''}`}
+                onClick={() => onMapShape(shape.id)}
+              >
+                <MiniBoard
+                  frames={PREVIEWS[shape.id]}
+                  label={shape.label}
+                  className="preview"
+                  decorative
+                />
+                {shape.label}
+              </button>
+            ))}
+          </div>
+        ) : (
+          /* Not theirs to set, but theirs to know: the board they are about to
+             play on is half of what the game is. */
+          <p className="map-set">{mapShapeLabel(room.mapShapeId)}</p>
         )}
       </div>
 

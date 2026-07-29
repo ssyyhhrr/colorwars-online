@@ -7,15 +7,52 @@ import type {
   GamePlayer,
   GameState,
 } from './types';
+import { DEFAULT_SHAPE_ID, isPlayable, mapShapeById, playableMask } from './mapShapes';
 
 export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 8;
 
-export function gridSizeFor(playerCount: number): number {
-  if (playerCount <= 2) return 5;
-  if (playerCount <= 4) return 7;
-  if (playerCount <= 6) return 9;
-  return 11;
+/**
+ * The board widths, smallest first. Capped at eleven and never widened for a
+ * shape: a cell is `(board - gaps) / size` and the gap bottoms out at 3px, so a
+ * fifteen-wide board on a phone gives roughly twenty-pixel squares carrying up
+ * to four dots each — well under what the dot layout and a fingertip need.
+ */
+const SIZE_LADDER = [5, 7, 9, 11];
+
+/**
+ * How wide a board this many players get on this shape.
+ *
+ * Player count picks the rung, exactly as it always has. The shape then adjusts
+ * it, because a mask can take most of the board away: a diamond dealt on the
+ * square board's nine would have 41 playable squares against 81 — a much
+ * smaller, more cramped game — so it climbs a rung. Every shape is then held to
+ * its own `minSize`, below which its silhouette stops reading as itself.
+ *
+ * The shape argument is optional and defaults to Square so that every call site
+ * written before there were shapes still gets the answer it always got.
+ */
+export function gridSizeFor(playerCount: number, shapeId: string = DEFAULT_SHAPE_ID): number {
+  let rung = 3;
+  if (playerCount <= 2) rung = 0;
+  else if (playerCount <= 4) rung = 1;
+  else if (playerCount <= 6) rung = 2;
+  // The diamond keeps only half the squares of the board it sits on, so it is
+  // dealt the next board up throughout — clamped, since there is no board above
+  // eleven.
+  if (shapeId === 'diamond') rung = Math.min(rung + 1, SIZE_LADDER.length - 1);
+  const shape = mapShapeById(shapeId);
+  return Math.max(SIZE_LADDER[rung], shape?.minSize ?? SIZE_LADDER[0]);
+}
+
+/**
+ * Everything about a board beyond who is sitting at it. One options object with
+ * every field optional rather than a growing tail of positional parameters, so
+ * a caller only names the settings it has an opinion about.
+ */
+export interface CreateGameOptions {
+  /** Which silhouette to cut the board into; see `shared/mapShapes`. */
+  shapeId?: string;
 }
 
 /**
@@ -23,10 +60,18 @@ export function gridSizeFor(playerCount: number): number {
  * the order arrives already shuffled, so this stays a pure function of its
  * input and a test can build a game whose seating it knows.
  */
-export function createGame(players: { id: string; name: string; color: number }[]): GameState {
-  const size = gridSizeFor(players.length);
+export function createGame(
+  players: { id: string; name: string; color: number }[],
+  opts: CreateGameOptions = {},
+): GameState {
+  // An id nobody recognises falls back to the square board rather than throwing:
+  // the room has already agreed to start, and a board is a better answer than a
+  // dead lobby.
+  const shapeId = mapShapeById(opts.shapeId)?.id ?? DEFAULT_SHAPE_ID;
+  const size = gridSizeFor(players.length, shapeId);
   return {
     size,
+    shapeId,
     grid: Array.from({ length: size }, () =>
       Array.from({ length: size }, (): Cell => ({ owner: null, dots: 0 })),
     ),
@@ -147,6 +192,11 @@ export function isMiddle(size: number, r: number, c: number): boolean {
  * become the thing that reports on an occupied middle once the phase is over.
  */
 export function placementBlocked(state: GameState, r: number, c: number): boolean {
+  // Before the middle test, and before anything reads the grid: a hole is not a
+  // square that happens to be closed, it is not a square at all. `Board.tsx`
+  // builds its dimmed set from here, but it draws no cell for a hole, so this
+  // is only ever about refusing a move.
+  if (!isPlayable(state.shapeId, state.size, r, c)) return true;
   if (isMiddle(state.size, r, c)) return true;
   const reach = PLACEMENT_GAP - 1;
   for (let dr = -reach; dr <= reach; dr++) {
@@ -193,6 +243,12 @@ export function applyMove(state: GameState, playerIndex: number, r: number, c: n
   if (!player || player.status !== 'active') return { ok: false, error: 'You are not in the game' };
   if (r < 0 || c < 0 || r >= state.size || c >= state.size) {
     return { ok: false, error: 'Out of bounds' };
+  }
+  // On the grid but off the map. Worded like the middle's own refusal rather
+  // than the proximity one: a hole is not close to anything, it is simply not
+  // part of this board.
+  if (!isPlayable(state.shapeId, state.size, r, c)) {
+    return { ok: false, error: 'That square is not part of this map' };
   }
   const cell = state.grid[r][c];
 
@@ -296,6 +352,9 @@ function explodeChain(
   byPlayer: number,
   steps: ExplosionStep[],
 ): void {
+  // Read once for the whole chain: it is the same board throughout, and this is
+  // the hottest loop in the game.
+  const playable = playableMask(state.shapeId, state.size);
   let firing: ExplodedCell[] = [{ r: startR, c: startC, times: 1 }];
   let guard = 0;
   while (firing.length > 0 && guard++ < MAX_CHAIN) {
@@ -324,7 +383,11 @@ function explodeChain(
       for (const [dr, dc] of DIRS) {
         const nr = r + dr;
         const nc = c + dc;
+        // A hole eats a dot exactly as the board edge does — same line, same
+        // rule. Distance from the rim is a permanent tax, and on a cut-out map
+        // there is simply more rim.
         if (nr < 0 || nc < 0 || nr >= state.size || nc >= state.size) continue;
+        if (!playable[nr][nc]) continue;
         const at = incoming.get(key(nr, nc)) ?? { r: nr, c: nc, dots: 0 };
         at.dots += times;
         incoming.set(key(nr, nc), at);

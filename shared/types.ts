@@ -60,6 +60,16 @@ export interface LastMove {
 
 export interface GameState {
   size: number;
+  /**
+   * Which silhouette the board is cut into — see `shared/mapShapes`. Qualifies
+   * `size`: the grid is still `size` squares across, but only the squares the
+   * shape's mask keeps are part of the map, and the rest are holes.
+   *
+   * The id travels, never the mask. The mask is a pure function of the id and
+   * the size and never changes once the board is dealt, so sending it as well
+   * would only be a second copy to keep true.
+   */
+  shapeId: string;
   grid: Cell[][];
   players: GamePlayer[];
   /** Seat index of the player whose turn it is. */
@@ -167,6 +177,12 @@ export interface RoomView {
    * before the board appears.
    */
   timeControlId: string | null;
+  /**
+   * The host's choice of map shape, sent to everyone for the same reason the
+   * clock is: what the board is about to look like is worth knowing before it
+   * appears. Never null — there is always a shape, and Square is one of them.
+   */
+  mapShapeId: string;
   /**
    * How many people are watching without a seat. Everyone is sent the same
    * number and it counts whoever is reading it, so two people in the same room

@@ -10,6 +10,7 @@ import type {
 } from '../../shared/types';
 import { GREY, NEUTRAL_PAGE, colorFor } from '../../shared/colors';
 import { timeControlLabel } from '../../shared/timeControls';
+import { DEFAULT_SHAPE_ID, mapShapeLabel } from '../../shared/mapShapes';
 import { SQUARE_UP_MS } from '../../shared/timing';
 import Game from './components/Game';
 import Home, { NAME_KEY } from './components/Home';
@@ -545,6 +546,12 @@ export default function App() {
     });
   };
 
+  const chooseMapShape = (id: string) => {
+    socket.emit('room:mapShape', { id }, (res: any) => {
+      if (!res?.ok) showToast(res?.error ?? 'Could not set the map shape');
+    });
+  };
+
   const playAgain = () => socket.emit('game:playAgain');
 
   // Only offered while the openings are still going down; the server holds that
@@ -615,6 +622,10 @@ export default function App() {
               "N watching" from the hidden word after it. */}
           <span className="room-tag">
             Room {room.code}
+            {/* Named only when it is not the ordinary board, exactly as the
+                clock is left off entirely when there isn't one — so a default
+                game's tag reads as it always did. */}
+            {room.mapShapeId !== DEFAULT_SHAPE_ID && ` · ${mapShapeLabel(room.mapShapeId)}`}
             {room.timeControlId && ` · ${timeControlLabel(room.timeControlId)}`}
             {room.spectators > 0 && (
               <>
@@ -735,6 +746,7 @@ export default function App() {
             onKick={kickPlayer}
             onColor={chooseColor}
             onTimeControl={chooseTimeControl}
+            onMapShape={chooseMapShape}
             onLeave={leaveRoom}
             onToast={showToast}
           />

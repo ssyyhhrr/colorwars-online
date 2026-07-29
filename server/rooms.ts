@@ -11,6 +11,7 @@ import {
   seatOf,
 } from '../shared/game';
 import { timeControlById } from '../shared/timeControls';
+import { DEFAULT_SHAPE_ID, mapShapeById } from '../shared/mapShapes';
 import { REVEAL_TOTAL_MS, moveShowMs } from '../shared/timing';
 import type { RoomFacts } from './preview';
 import type {
@@ -109,6 +110,12 @@ interface Room {
   emptyTimer: NodeJS.Timeout | null;
   /** The clock everyone plays to, or null for untimed play. Set in the lobby. */
   timeControl: TimeControl | null;
+  /**
+   * The silhouette the board is cut into. Set in the lobby by the host and, like
+   * `timeControl`, kept between games in the room: a table that has settled on
+   * the donut goes on playing the donut without being asked again.
+   */
+  mapShapeId: string;
   /**
    * When the running clock last started counting. Never sent: the wire carries
    * how much is left instead, so nothing depends on the two ends agreeing what
@@ -216,6 +223,7 @@ function roomView(room: Room): RoomView {
       streak: p.streak,
     })),
     timeControlId: room.timeControl?.id ?? null,
+    mapShapeId: room.mapShapeId,
     spectators: room.watchers.size,
   };
 }
@@ -547,6 +555,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       hostHold: null,
       emptyTimer: null,
       timeControl: null,
+      mapShapeId: DEFAULT_SHAPE_ID,
       clockSince: null,
       clockTimer: null,
       clockHeldUntil: 0,
@@ -769,6 +778,23 @@ export function registerHandlers(io: Server, socket: Socket): void {
     reply({ ok: true });
   });
 
+  // The host choosing the map. Lobby only, for the same reason as the clock:
+  // recutting the board mid-game would rewrite one already half played. Unlike
+  // the clock there is no null here — every board has a shape, and the square
+  // one is a choice rather than the absence of one.
+  socket.on('room:mapShape', (payload, cb) => {
+    const reply = typeof cb === 'function' ? cb : () => {};
+    const room = currentRoom();
+    if (!room) return reply({ ok: false, error: 'Not in a room' });
+    if (currentPlayerId() !== room.hostId) return reply({ ok: false, error: 'Only the host can set the map' });
+    if (room.status !== 'lobby') return reply({ ok: false, error: 'The game has already started' });
+    const shape = mapShapeById(payload?.id);
+    if (!shape) return reply({ ok: false, error: 'No such map shape' });
+    room.mapShapeId = shape.id;
+    broadcastRoom(room);
+    reply({ ok: true });
+  });
+
   socket.on('game:start', (cb) => {
     const room = currentRoom();
     const reply = typeof cb === 'function' ? cb : () => {};
@@ -800,6 +826,9 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // and `reassignHost` hands the room on down it.
     room.game = createGame(
       shuffled(room.players).map((p) => ({ id: p.id, name: p.name, color: p.color })),
+      // Every board this room deals is cut to the shape the room settled on,
+      // this game and any after it.
+      { shapeId: room.mapShapeId },
     );
     if (room.timeControl) {
       room.game.clock = {
