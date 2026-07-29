@@ -41,7 +41,11 @@ export async function listenWithFallback(
   for (let i = 0; i < limit; i++) {
     const port = preferred + i;
     if (await tryListen(server, port)) return port;
-    onFallback?.(port);
+    // Only when another attempt actually follows. Naming the next port on the
+    // final try — or when `PORT` was set and there is no next try at all —
+    // contradicts the error thrown just below, and sends whoever is reading
+    // the logs looking for a server on a port nothing ever bound to.
+    if (i < limit - 1) onFallback?.(port);
   }
   const range = limit === 1 ? `${preferred}` : `${preferred}-${preferred + limit - 1}`;
   throw new Error(

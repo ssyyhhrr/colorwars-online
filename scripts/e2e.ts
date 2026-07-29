@@ -1,9 +1,11 @@
 // End-to-end smoke test. Start a server first, then run the test:
 //   PORT=3101 npm start        (PowerShell: $env:PORT='3101'; npm start)
 //   npm run e2e
+import { createServer } from 'node:http';
 import { io, Socket } from 'socket.io-client';
 import { REVEAL_TOTAL_MS, moveShowMs } from '../shared/timing';
 import { applyMove, createGame, gridSizeFor, placementBlocked } from '../shared/game';
+import { listenWithFallback } from '../server/port';
 
 // Point at a running server, or at the Vite dev server to exercise its proxy too.
 const URL = process.env.E2E_URL ?? 'http://localhost:3101';
@@ -386,6 +388,7 @@ async function main() {
   await staleGraceChecks();
   await abortChecks();
   await kickChecks();
+  await portChecks();
 
   console.log(failures === 0 ? '\nE2E PASSED' : `\n${failures} FAILURES`);
   process.exit(failures === 0 ? 0 : 1);
@@ -1085,6 +1088,67 @@ async function kickChecks() {
   );
 
   for (const s of [host, cal, bea2, watcher]) s.disconnect();
+}
+
+/**
+ * What the server says when the port it wants is taken.
+ *
+ * Not a socket check — it never gets as far as a socket. `listenWithFallback`
+ * announces each busy port through `onFallback`, and `server/index.ts` turns
+ * that into "trying the next one". Announcing a next attempt that is not going
+ * to happen contradicts the error thrown a line later and sends whoever is
+ * reading a failed deploy's logs looking for a server on a port nothing ever
+ * bound to.
+ */
+async function portChecks() {
+  console.log('\n  ..  the port a server asks for being taken');
+
+  // Sit on a port, so every bind below has to fail on it.
+  const squatter = createServer();
+  const busy = 3987;
+  await new Promise<void>((resolve) => squatter.listen(busy, resolve));
+
+  // Asked for by name, as the Dockerfile asks: no next port to try, so nothing
+  // to announce.
+  const pinned: number[] = [];
+  const explicit = createServer();
+  let refused = '';
+  try {
+    await listenWithFallback(explicit, {
+      preferred: busy,
+      allowFallback: false,
+      onFallback: (p) => pinned.push(p),
+    });
+  } catch (err) {
+    refused = (err as Error).message;
+  }
+  check('a busy port that was asked for by name is a hard failure', refused.includes('no fallback'));
+  check(
+    'and nothing claims a next port is being tried',
+    pinned.length === 0,
+    pinned.length ? `announced ${pinned.join(', ')}` : '',
+  );
+
+  // The same machinery when it really will move on: the announcement is the
+  // whole point there, and must survive. Counted separately, so this says
+  // something on its own rather than about what the block above left behind.
+  const walked: number[] = [];
+  const walking = createServer();
+  const bound = await listenWithFallback(walking, {
+    preferred: busy,
+    allowFallback: true,
+    attempts: 3,
+    onFallback: (p) => walked.push(p),
+  });
+  check('with fallback allowed it moves to the next port', bound === busy + 1, String(bound));
+  check(
+    'and says so, once, for the port it gave up on',
+    walked.length === 1 && walked[0] === busy,
+    walked.join(', '),
+  );
+
+  await new Promise((r) => walking.close(r));
+  await new Promise((r) => squatter.close(r));
 }
 
 main().catch((err) => {
