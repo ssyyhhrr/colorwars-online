@@ -893,6 +893,16 @@ textarea {
   gap: 2px;
 }
 
+/* The how-to-play boards sit on the white card, where the ordinary `.mini-cell`
+   tone is enough to read. A preview sits on the tile itself, which is the same
+   `#f6f3e4` the squares are — so at that tone the silhouette all but vanishes
+   and the picker becomes six blank tiles with names under them. It gets the
+   board's own closed-square tone instead, which reads against both the tile and
+   the white of the picked one. */
+.mini-board.preview .mini-cell:not(.void) {
+  background: #ddd6bb;
+}
+
 /* A hole, in a preview as on the real board: no tile, so whatever is behind
    shows through and the silhouette is what is left. */
 .mini-cell.void {
@@ -955,6 +965,14 @@ textarea {
   max-width: 100%;
   padding-top: 6px;
   display: flex;
+  /* The tag carries the map's name now as well as the code and the clock, and
+     the actions beside it cannot narrow — so on a phone around 360px the row
+     no longer fits on one line and used to hang off the right, taking Leave
+     with it. It drops the actions to a second line instead, which is the one
+     thing that must never be pushed out of reach. `margin-left: auto` below
+     keeps them right-aligned once `space-between` has nothing left to space. */
+  flex-wrap: wrap;
+  row-gap: 8px;
   justify-content: space-between;
   align-items: center;
 }
@@ -1015,6 +1033,9 @@ textarea {
   display: flex;
   align-items: center;
   gap: 6px;
+  /* Right-hand end of the row whether it shares a line with the tag or has
+     been wrapped onto its own. */
+  margin-left: auto;
 }
 
 /* A tiny button carrying a mark rather than a word, so its padding is squared
