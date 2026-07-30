@@ -1548,6 +1548,8 @@ textarea {
   display: grid;
   gap: var(--gap);
   width: var(--board, min(620px, 94vw));
+  /* So a tapped drop's bubble is placed in the board's own coordinate space. */
+  position: relative;
 }
 
 .cell {
@@ -1810,6 +1812,117 @@ textarea {
   86% {
     transform: translate(-2px, 0);
   }
+}
+
+/*
+ * What a power-up drop says about itself when it is tapped. Anchored to its own
+ * square, clamped so it never leaves the board, and flipped to the other side
+ * of the square in the bottom half so it never hangs off the end.
+ *
+ * Placed off `--cell`, `--gap` and `--board`, which between them already
+ * describe the grid exactly — so this needs no measuring and stays right
+ * through a resize, a landscape flip and a round dealt at a different width.
+ *
+ * `var(--board)` rather than `100%` throughout: a percentage inside a custom
+ * property resolves against whichever element ends up using it, and the arrow's
+ * containing block is the bubble rather than the board — so a `100%` shared
+ * between the two would resolve to two different lengths and the arrow would
+ * drift off the square.
+ */
+.power-tip {
+  --step: calc(var(--cell) + var(--gap));
+  /* The centre of the anchored square, in board coordinates. */
+  --tip-x: calc((var(--tip-c) + 0.5) * var(--step));
+  --tip-y: calc((var(--tip-r) + 0.5) * var(--step));
+  --tip-w: min(230px, calc(var(--board) - 16px));
+  /* Centred on the square, then pushed back inside the board at the edges.
+     Held in its own property because the arrow has to subtract it. */
+  --tip-left: clamp(
+    0px,
+    calc(var(--tip-x) - var(--tip-w) / 2),
+    calc(var(--board) - var(--tip-w))
+  );
+  position: absolute;
+  z-index: 8;
+  left: var(--tip-left);
+  top: calc(var(--tip-y) + var(--cell) / 2 + var(--gap));
+  width: var(--tip-w);
+  /* Nothing to click: every tap belongs to the board underneath, which is what
+     closes this. */
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  background: #fff;
+  border-radius: 12px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.22);
+  animation: power-tip-in 0.16s ease-out;
+}
+
+/* A drop in the bottom half of the board, which points up instead. */
+.power-tip[data-above] {
+  top: auto;
+  bottom: calc(var(--board) - var(--tip-y) + var(--cell) / 2 + var(--gap));
+}
+
+.power-tip-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #4a483f;
+}
+
+.power-tip-icon {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  color: #4a483f;
+}
+
+.power-tip-icon .power-glyph {
+  width: 100%;
+  height: 100%;
+}
+
+.power-tip-blurb {
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: #6d6b61;
+}
+
+/*
+ * Positioned against the same square the bubble is, not against the bubble —
+ * so when the clamp above has pushed the bubble sideways at the edge of the
+ * board, the arrow slides along it and carries on pointing at the drop. Held
+ * off the rounded corners at both ends.
+ */
+.power-tip-arrow {
+  position: absolute;
+  left: clamp(14px, calc(var(--tip-x) - var(--tip-left)), calc(var(--tip-w) - 14px));
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  background: #fff;
+  rotate: 45deg;
+  top: -5px;
+}
+
+.power-tip[data-above] .power-tip-arrow {
+  top: auto;
+  bottom: -5px;
+}
+
+@keyframes power-tip-in {
+  from {
+    opacity: 0;
+    scale: 0.94;
+  }
+}
+
+/* A drop is the one square that answers a tap without a move behind it. */
+.cell.has-power {
+  cursor: pointer;
 }
 
 /*
@@ -2347,6 +2460,12 @@ textarea {
   }
 
   .board.quaking {
+    animation: none;
+  }
+
+  /* Pure decoration on something that is only ever there because it was asked
+     for, so it goes entirely rather than strobing at 1ms. */
+  .power-tip {
     animation: none;
   }
 

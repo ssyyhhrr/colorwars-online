@@ -188,6 +188,8 @@ export default function Board({
    * before it has finished playing out.
    */
   const [premove, setPremove] = useState<Premove | null>(null);
+  /** The drop whose bubble is open, as a square. Null when none is. */
+  const [tip, setTip] = useState<{ r: number; c: number } | null>(null);
   /**
    * A move is still having its turn on screen. The one answer to "may anything
    * be played right now", for a tap and a premove alike — there is no longer a
@@ -668,6 +670,40 @@ export default function Board({
    */
   const shown = grid.length === game.size ? grid : game.grid;
 
+  // The bubble is only ever as alive as the marker it points at. Read off `shown`
+  // rather than off `game.grid`: the icon is drawn from `shown`, so the two go
+  // together — a chain that collects this drop takes the bubble with it on the
+  // same frame, seconds before the server's grid says so.
+  // Optional chaining throughout: a cup can deal a narrower board between rounds.
+  const tipKind = tip ? shown[tip.r]?.[tip.c]?.power : undefined;
+
+  // Keep the state honest, so a bubble that has stopped rendering is not still
+  // sitting there gating the swallow below.
+  useEffect(() => {
+    if (tip && !tipKind) setTip(null);
+  }, [tip, tipKind]);
+
+  useEffect(() => {
+    if (!tipKind) return;
+    // Anything that is not a real square closes the bubble and is then left
+    // alone — void cells, the page around the board, the controls above it. The
+    // squares themselves are handled by their own click below, which is where
+    // the swallow lives; catching them here as well would close the bubble on
+    // pointerdown and leave that handler unable to tell it should swallow.
+    const away = (e: PointerEvent) => {
+      if (!(e.target as Element | null)?.closest?.('.cell:not(.void)')) setTip(null);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setTip(null);
+    };
+    document.addEventListener('pointerdown', away);
+    document.addEventListener('keydown', esc);
+    return () => {
+      document.removeEventListener('pointerdown', away);
+      document.removeEventListener('keydown', esc);
+    };
+  }, [tipKind]);
+
   /** Pick this square for the next turn, or let it go if it is already picked. */
   const toggle = (r: number, c: number) =>
     setPremove((p) => {
@@ -747,11 +783,23 @@ export default function Board({
             <button
               key={key}
               data-kind={fires ? firing.kind : undefined}
-              className={`cell${shut ? ' blocked' : ''}${clickable ? ' clickable' : ''}${premovable ? ' premovable' : ''}${burst ? ' bursting' : ''}${fires ? ' firing' : ''}`}
+              className={`cell${power ? ' has-power' : ''}${shut ? ' blocked' : ''}${clickable ? ' clickable' : ''}${premovable ? ' premovable' : ''}${burst ? ' bursting' : ''}${fires ? ' firing' : ''}`}
               style={
                 activeTint && owner === activeSeat ? { backgroundColor: activeTint } : undefined
               }
               onClick={() => {
+                // A drop is inert during play, so it has nothing to swallow:
+                // opening, swapping and closing all happen straight off the tap.
+                if (power) {
+                  setTip((t) => (t && t.r === r && t.c === c ? null : { r, c }));
+                  return;
+                }
+                // Any other square with a bubble up: dismissal only. The move it
+                // would otherwise have been is deliberately spent.
+                if (tipKind) {
+                  setTip(null);
+                  return;
+                }
                 if (clickable) {
                   // Playing by hand settles it, so anything lined up is moot —
                   // and would otherwise still be sitting armed during the beat
@@ -761,6 +809,9 @@ export default function Board({
                 } else if (premovable) toggle(r, c);
               }}
               aria-label={notes ? `${what} — ${notes}` : what}
+              aria-describedby={
+                tipKind && tip && tip.r === r && tip.c === c ? 'power-tip' : undefined
+              }
             >
               {marked && lastColor && (
                 <span className="last-move" style={{ '--last': lastColor } as React.CSSProperties}>
@@ -833,6 +884,30 @@ export default function Board({
             </button>
           );
         }),
+      )}
+
+      {/* What the tapped drop says about itself. Last child of the board, so it
+          paints over every square. */}
+      {tipKind && tip && (
+        <div
+          className="power-tip"
+          id="power-tip"
+          role="tooltip"
+          // Below a drop in the top half of the board, above one in the bottom
+          // half, so it never hangs off the end. Its horizontal clamp and the
+          // arrow's are decided in CSS; see the stylesheet.
+          data-above={tip.r * 2 >= game.size ? '' : undefined}
+          style={{ '--tip-r': tip.r, '--tip-c': tip.c } as React.CSSProperties}
+        >
+          <span className="power-tip-head">
+            <span className="power-tip-icon">
+              <PowerUpIcon kind={tipKind} />
+            </span>
+            <strong>{powerUpByKind(tipKind).label}</strong>
+          </span>
+          <span className="power-tip-blurb">{powerUpByKind(tipKind).blurb}</span>
+          <span className="power-tip-arrow" aria-hidden="true" />
+        </div>
       )}
     </div>
   );
