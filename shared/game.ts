@@ -687,6 +687,11 @@ function applyEffect(
   };
 }
 
+/** Seats still taking turns. Sizes both the drop lap and the cap on live drops. */
+function activeCount(state: GameState): number {
+  return state.players.filter((p) => p.status === 'active').length;
+}
+
 /**
  * Draw how many moves away the next drop is: one lap of the table, landing at a
  * point in it drawn uniformly. The lap is the number of active seats and is
@@ -702,13 +707,14 @@ function scheduleDrop(state: GameState, deps?: MoveDeps): void {
     state.chaos.nextDropIn = every;
     return;
   }
-  const lap = state.players.filter((p) => p.status === 'active').length;
+  const lap = activeCount(state);
   state.chaos.nextDropIn = 1 + (deps?.rand?.(Math.max(1, lap)) ?? 0);
 }
 
 /**
- * Put a drop on a random empty playable square, or answer null when there is no
- * such square — late on a saturated board that lap's drop is simply skipped.
+ * Put a drop on a random empty playable square, or answer null when the board
+ * is already holding one per seat, or when there is no such square — late on a
+ * saturated board that lap's drop is simply skipped.
  *
  * Uniform over every candidate, with no positional bias at all: the leader
  * holds more board and so reaches more drops, but they also eat the hazards,
@@ -718,9 +724,13 @@ function scheduleDrop(state: GameState, deps?: MoveDeps): void {
 function dropPowerUp(state: GameState, deps?: MoveDeps): CellUpdate | null {
   // Row-major, so a stubbed `rand` names a reproducible square.
   const free: [number, number][] = [];
+  // A drop only ever sits on an empty playable square, so counting `power` over
+  // the whole grid is exactly the live-drop count — no second pass needed.
+  let live = 0;
   for (let r = 0; r < state.size; r++) {
     for (let c = 0; c < state.size; c++) {
       const cell = state.grid[r][c];
+      if (cell.power) live++;
       // The mask, not merely emptiness: a hole has `owner: null` too, and a
       // drop in one would be invisible — nothing draws it — and uncollectable,
       // since every move into it is refused and the chain skips it.
@@ -729,6 +739,10 @@ function dropPowerUp(state: GameState, deps?: MoveDeps): CellUpdate | null {
       }
     }
   }
+  // One drop per seat still playing. Checked here, at the spawn, rather than
+  // anywhere that knocks a seat out: a shrinking table never sweeps drops off
+  // the board — what is already down stays down, and only the next is refused.
+  if (live >= activeCount(state)) return null;
   if (free.length === 0) return null;
   const [r, c] = free[deps?.rand?.(free.length) ?? 0];
   // Drawn at spawn rather than at collection, which visibility forces: the icon

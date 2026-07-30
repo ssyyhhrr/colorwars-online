@@ -266,8 +266,8 @@ function chaosRuleChecks() {
    * of the opening, and playing a game into the shape wanted would say less
    * about what is being tested.
    */
-  function board(): GameState {
-    const game = createGame(seatsFor(2), { chaos: true });
+  function board(players = 2): GameState {
+    const game = createGame(seatsFor(players), { chaos: true });
     game.phase = 'playing';
     for (const p of game.players) {
       p.hasPlaced = true;
@@ -353,6 +353,91 @@ function chaosRuleChecks() {
   check('a full board skips its drop rather than forcing one', markers(packed).length === 0);
   check('and nothing is announced as having landed', packedOut.drop === undefined);
   check('and the schedule is redrawn all the same', (packed.chaos?.nextDropIn ?? 0) >= 1);
+
+  // --- one drop per seat still playing ---
+  // The cap is tested at the spawn and nowhere else, so what it does is refuse
+  // the next one; it never sweeps the board. Circles are a dot deep and far
+  // apart throughout, so every move here is quiet and no drop is ever collected.
+  const capped = board();
+  put(capped, 0, 0, 0, 1);
+  put(capped, 4, 4, 1, 1);
+  capped.grid[0][4].power = 'quake';
+  capped.grid[4][0].power = 'crater';
+  capped.chaos!.nextDropIn = 1;
+  const cappedOut = play(capped, 0, 0, { rand: scripted([]) });
+  check(
+    'a board already holding one drop per seat takes no more',
+    markers(capped).length === 2,
+    `${markers(capped).length} on the board`,
+  );
+  check('and nothing is announced as having landed', cappedOut.drop === undefined);
+  check('and the schedule is redrawn all the same', (capped.chaos?.nextDropIn ?? 0) >= 1);
+
+  // The override is timing only, exactly as `force` is kind only: it says when
+  // to try, not that the try must succeed.
+  const overridden = board();
+  put(overridden, 0, 0, 0, 1);
+  put(overridden, 4, 4, 1, 1);
+  overridden.grid[0][4].power = 'quake';
+  overridden.grid[4][0].power = 'crater';
+  overridden.chaos!.nextDropIn = 1;
+  const everyDeps: MoveDeps = { rand: seeded(23), chaos: { every: 1, force: null } };
+  let overrideLanded = 0;
+  for (let i = 0; i < 4; i++) {
+    const at = overridden.currentTurn === 0 ? { r: 0, c: 0 } : { r: 4, c: 4 };
+    if (play(overridden, at.r, at.c, everyDeps).drop) overrideLanded++;
+  }
+  check(
+    'and the every-move dev override does not get past the cap either',
+    overrideLanded === 0 && markers(overridden).length === 2,
+    `${overrideLanded} landed, ${markers(overridden).length} on the board`,
+  );
+
+  // A seat going out tightens the cap, and the drops already down stay down: a
+  // prize vanishing under a player steering for it would read as a bug.
+  const shrunk = board(3);
+  put(shrunk, 3, 3, 0, 3); // tapped to four, bursting into the four around it
+  put(shrunk, 3, 4, 2, 1); // seat 2's only circle, taken by that burst
+  put(shrunk, 6, 0, 1, 1);
+  put(shrunk, 0, 6, 1, 1);
+  shrunk.grid[0][0].power = 'quake';
+  shrunk.grid[0][1].power = 'crater';
+  shrunk.grid[0][2].power = 'mutiny';
+  play(shrunk, 3, 3, { rand: scripted([]) });
+  check(
+    'a knockout leaves every drop already on the board exactly where it was',
+    shrunk.players[2].status === 'eliminated' && markers(shrunk).length === 3,
+    `${shrunk.players[2].status}, ${markers(shrunk).length} on the board`,
+  );
+
+  // Three down, two seats left: over the cap, so the next lap is refused.
+  shrunk.chaos!.nextDropIn = 1;
+  const overCap = play(shrunk, 6, 0, { rand: scripted([]) });
+  check(
+    'and the tighter cap refuses the next drop',
+    overCap.drop === undefined && markers(shrunk).length === 3,
+    `${markers(shrunk).length} on the board`,
+  );
+
+  // Back to two live drops, which is the cap rather than under it: still no.
+  delete shrunk.grid[0][0].power;
+  shrunk.chaos!.nextDropIn = 1;
+  const atCap = play(shrunk, 2, 3, { rand: scripted([]) });
+  check(
+    'and still refuses it at the cap rather than only above it',
+    atCap.drop === undefined && markers(shrunk).length === 2,
+    `${markers(shrunk).length} on the board`,
+  );
+
+  // One live drop against a cap of two: a slot has come free, so one lands.
+  delete shrunk.grid[0][1].power;
+  shrunk.chaos!.nextDropIn = 1;
+  const underCap = play(shrunk, 0, 6, { rand: scripted([]) });
+  check(
+    'and takes one again as soon as the count falls back under the cap',
+    underCap.drop !== undefined && markers(shrunk).length === 2,
+    `${markers(shrunk).length} on the board`,
+  );
 
   // --- the map mask ---
   // A hole is empty too, so an unguarded scan would happily drop a power-up

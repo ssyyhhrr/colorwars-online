@@ -248,11 +248,9 @@ export default function HowToPlay({ onClose }: { onClose: () => void }) {
             <div className="rule-text">
               <h3>Chaos mode</h3>
               <p>
-                If the host turns it on, power-ups drop onto empty squares as the game runs — one
-                every lap of the table, and they never expire. Take the square, by blast or by
-                chain, and it goes off there and then, bending the rest of your cascade. Two of the
-                six will hurt you as much as anybody, so they are worth steering around — or
-                driving somebody else into.
+                If the host turns it on, power-ups drop onto empty squares as the game runs. Take
+                the square, by blast or by chain, and it goes off there and then, bending the rest
+                of your cascade. Tap one on the board to see what it does.
               </p>
               <ul>
                 {POWER_UPS.map((p) => (
