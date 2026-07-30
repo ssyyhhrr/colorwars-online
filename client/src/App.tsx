@@ -36,6 +36,11 @@ const SESSION_KEY = 'colorwars-session';
  */
 const OFFLINE_GRACE_MS = 1500;
 
+/** How long the toast holds still, between its fade in and its fade out. */
+const TOAST_DWELL_MS = 3500;
+/** Matches the toast's fade in `styles.css`; only the fallback timer reads it. */
+const TOAST_FADE_MS = 200;
+
 /**
  * The keys a range input answers to by moving its thumb. Used to tell a
  * committed keyboard adjustment from the key-up of the Tab that arrived on the
@@ -51,6 +56,12 @@ const VOLUME_KEYS = new Set([
   'Home',
   'End',
 ]);
+
+/**
+ * Messages waiting for the pill at the top of the screen, oldest first, and
+ * whether the one on screen is currently fading out.
+ */
+type ToastState = { queue: string[]; leaving: boolean };
 
 interface Session {
   code: string;
@@ -139,7 +150,24 @@ export default function App() {
   const [spectating, setSpectating] = useState(false);
   // Room code from an invite link, waiting for the visitor to pick a name.
   const [invite, setInvite] = useState<string | null>(null);
-  const [toast, setToast] = useState('');
+  /**
+   * The toast queue. Its head is the message on screen; `leaving` says that head
+   * is playing its fade out and its slot is about to be given up. A queue rather
+   * than a single string so that a message arriving while another is showing
+   * waits its turn instead of cutting it short — two notifications read as two
+   * notifications, one after the other.
+   */
+  const toastRef = useRef<ToastState>({ queue: [], leaving: false });
+  const [toastState, setToastState] = useState(toastRef.current);
+  // Committed through one place so `showToast` can read what is actually on
+  // screen without waiting for a render.
+  const commitToast = useCallback((next: ToastState) => {
+    toastRef.current = next;
+    setToastState(next);
+  }, []);
+  // Bumped only when a duplicate collapses, to restart the dwell without
+  // changing the queue. Head changes re-arm the dwell on their own.
+  const [toastDwell, setToastDwell] = useState(0);
   const [connected, setConnected] = useState(socket.connected);
   // Whether that is worth putting on screen yet; see OFFLINE_GRACE_MS.
   const [offline, setOffline] = useState(false);
@@ -155,7 +183,6 @@ export default function App() {
   // The socket handlers are attached once, so they read this instead of the
   // `spectating` state they closed over.
   const spectatingRef = useRef(false);
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     spectatingRef.current = spectating;
   }, [spectating]);
@@ -204,11 +231,50 @@ export default function App() {
     if (screen !== 'home') preload();
   }, [screen]);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(''), 3500);
-  }, []);
+  const showToast = useCallback(
+    (msg: string) => {
+      const { queue, leaving } = toastRef.current;
+      // Said twice running — say it once, for longer. Unless the pill is already
+      // on its way out, in which case this is a fresh occurrence and gets its own
+      // turn; collapsing into a pill that is leaving would lose the message.
+      if (queue.at(-1) === msg && !(leaving && queue.length === 1)) {
+        setToastDwell((n) => n + 1);
+        return;
+      }
+      commitToast({ queue: [...queue, msg], leaving });
+    },
+    [commitToast],
+  );
+
+  const head = toastState.queue[0];
+
+  // The pill holds still for its dwell, then starts leaving. Re-armed whenever
+  // the head changes — collapsing adjacent duplicates guarantees neighbouring
+  // entries never share text, so a new head is always a visible change — and
+  // whenever a duplicate collapses into the head that is already showing.
+  useEffect(() => {
+    if (head === undefined || toastState.leaving) return;
+    const t = setTimeout(
+      () => commitToast({ ...toastRef.current, leaving: true }),
+      TOAST_DWELL_MS,
+    );
+    return () => clearTimeout(t);
+  }, [head, toastState.leaving, toastDwell, commitToast]);
+
+  // Idempotent: both the `animationend` and the fallback below can call it.
+  const finishToast = useCallback(() => {
+    if (!toastRef.current.leaving) return;
+    commitToast({ queue: toastRef.current.queue.slice(1), leaving: false });
+  }, [commitToast]);
+
+  // Belt and braces: a backgrounded tab or a display change can swallow
+  // `animationend`, which would strand the pill at opacity 0 and stall
+  // everything queued behind it.
+  useEffect(() => {
+    if (!toastState.leaving) return;
+    const t = setTimeout(finishToast, TOAST_FADE_MS + 120);
+    return () => clearTimeout(t);
+  }, [toastState.leaving, finishToast]);
 
   /**
    * Forget the room this tab was in. Everything about it goes: a view of a room
@@ -649,7 +715,19 @@ export default function App() {
       style={{ backgroundColor: pageBg, '--turn-fade': `${SQUARE_UP_MS}ms` } as React.CSSProperties}
     >
       {offline && <div className="banner">Connection lost — reconnecting…</div>}
-      {toast && <div className="toast">{toast}</div>}
+      {head !== undefined && (
+        <div
+          className={`toast${toastState.leaving ? ' leaving' : ''}`}
+          // Gated on the flag rather than on the animation name: the only
+          // animation that can end while the pill is leaving is its fade out,
+          // and the flag survives any later renaming of the keyframes.
+          onAnimationEnd={() => {
+            if (toastState.leaving) finishToast();
+          }}
+        >
+          {head}
+        </div>
+      )}
 
       {/* Outside the centred column, so it sits at the top of the page and
           balances the footer at the bottom rather than riding on the board. */}

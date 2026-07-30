@@ -169,10 +169,20 @@ textarea {
   font-weight: 600;
   z-index: 40;
   max-width: 90vw;
-  animation: fade-in 0.2s ease;
+  animation: toast-in 0.2s ease;
 }
 
-@keyframes fade-in {
+/* The exact reverse of the arrival: the same 6px, the same 0.2s, and `ease`
+   run backwards — cubic-bezier(0.25, 0.1, 0.25, 1) reflected through both
+   axes. `forwards` holds it gone if the animationend is late. */
+.toast.leaving {
+  animation: toast-out 0.2s cubic-bezier(0.75, 0, 0.75, 0.9) forwards;
+}
+
+/* Both keyframes have to set the whole `translate(-50%, …)`: the pill is
+   centred by the `translateX(-50%)` on the rule above, so an animation that
+   moved only Y would drop the centring and jump it left mid-fade. */
+@keyframes toast-in {
   from {
     opacity: 0;
     transform: translate(-50%, -6px);
@@ -180,6 +190,17 @@ textarea {
   to {
     opacity: 1;
     transform: translate(-50%, 0);
+  }
+}
+
+@keyframes toast-out {
+  from {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, -6px);
   }
 }
 
