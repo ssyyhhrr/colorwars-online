@@ -289,19 +289,32 @@ export default function Board({
 
       const steps = move.steps;
       if (steps.length === 0) {
-        setGrid(cloneGrid(finalGame.grid));
+        // A move that sets nothing off is still a move a drop can land at the
+        // end of, and most moves are that move. The final grid already holds
+        // the marker, so it is taken back out here and put in again on the beat
+        // below — otherwise it would blink on with the tap and then play its
+        // landing pop a third of a second later, having been on screen the
+        // whole time.
+        const quietDrop = move.drop;
+        setGrid(
+          quietDrop
+            ? applyUpdates(cloneGrid(finalGame.grid), [
+                { r: quietDrop.r, c: quietDrop.c, dots: 0, owner: null },
+              ])
+            : cloneGrid(finalGame.grid),
+        );
         // Nothing went off, but the dots still swing round into their new
         // layout — every opening circle goes down this way, and so does every
         // tap that leaves a circle short of bursting. The board is that turn's
         // until they have, which is `moveShowMs(0)`.
-        // A move that sets nothing off is still a move a drop can land at the
-        // end of, and most moves are that move.
-        const quietDrop = move.drop;
         timers.current.push(
           setTimeout(() => {
             settle(false);
             onSettled?.(seq);
             if (quietDrop) {
+              // Grid and marker in the one commit, so the icon is born already
+              // carrying its landing pop rather than appearing and then popping.
+              setGrid((g) => applyUpdates(g, [quietDrop]));
               setDropped(cellKey(quietDrop.r, quietDrop.c));
               play('power', 0.72);
             }
