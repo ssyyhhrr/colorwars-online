@@ -576,6 +576,18 @@ export function registerHandlers(io: Server, socket: Socket): void {
       // out would break the tie numerically and the final table would stop
       // saying they ever finished level.
       t.gained = new Map();
+    } else if (game.winner === null) {
+      // Nobody won this one. A chaos board can be swept empty in a single beat
+      // — a Quake takes a dot off every circle at once, and if the last of them
+      // were all on one dot the whole grid goes with it — and `placesInRound`
+      // then reads every seat still standing as sharing 1st, because sharing
+      // 1st is exactly what surviving to the end normally means.
+      //
+      // It does not mean it here, so the round pays nothing at all rather than
+      // paying two or three people a win apiece. That matches what a single
+      // game already does with the same ending: `recordResult` banks no win
+      // when `winner` is null, and breaks every streak going.
+      t.gained = new Map();
     } else {
       const gained = new Map<string, number>();
       game.players.forEach((p, seat) => gained.set(p.id, pointsForPlace(places[seat])));
@@ -1063,7 +1075,16 @@ export function registerHandlers(io: Server, socket: Socket): void {
     const token = typeof payload?.token === 'string' ? payload.token : '';
     const player = token ? room?.players.find((p) => p.token === token) : undefined;
     if (!room || !player) return cb({ ok: false, error: 'Room not found' });
-    if (player.socketId !== null) {
+    // The connection asking is already the one in the chair. A client asks on
+    // every fresh connection, and a tab whose connect effect runs twice asks
+    // twice on the same one, so this is an ordinary question with an ordinary
+    // answer: yes, still yours. What must not run for it is the probe — which
+    // would knock at our own door, wait out the timeout for a reply we are too
+    // busy to send, and hang up on us — or `releaseCurrentMembership`, which is
+    // an explicit departure and would forfeit the very seat being asked about.
+    // Everything else below is idempotent for a seat that is already ours.
+    const alreadyOurs = player.socketId === socket.id;
+    if (player.socketId !== null && !alreadyOurs) {
       const heldBy = player.socketId;
       const holder = io.sockets.sockets.get(heldBy);
       if (holder && (await answersProbe(holder))) {
@@ -1106,7 +1127,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       return cb({ ok: false, error: 'The game moved on without you' });
     }
 
-    releaseCurrentMembership();
+    if (!alreadyOurs) releaseCurrentMembership();
     player.socketId = socket.id;
     player.leftAtMove = null;
     // Back inside the minute: the seat that was being kept for them is theirs
@@ -1539,7 +1560,15 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // explicit leave — a connection that merely dropped is struck at
     // `nextRound` if it has not come back by then, which is what lets a refresh
     // survive a leaderboard.
-    if (explicit && room.tournament) room.tournament.gone.add(playerId);
+    //
+    // Never once the cup is over. A finished table is the announcement of a
+    // result, and `tournamentView` skips `gone` rows when it hands out places —
+    // so striking somebody out at this point promotes whoever was below them,
+    // and the champion closing the final card would hand their own medal to the
+    // runner-up on a screen still naming them the winner.
+    if (explicit && room.tournament && !room.tournament.finished) {
+      room.tournament.gone.add(playerId);
+    }
 
     const game = room.game!;
     const seat = seatOf(game, playerId);
