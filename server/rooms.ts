@@ -480,11 +480,21 @@ export function registerHandlers(io: Server, socket: Socket): void {
     const t = room.tournament;
     if (!t) return;
     clearRoundTimer(room);
-    t.deadline = Date.now() + ROUND_INTERVAL_MS;
+    // The round is decided the moment the winning tap lands, but the cascade it
+    // set off is still crossing the board — and the leaderboard is held back
+    // until it has finished, because a result announced over a chain still in
+    // flight is a result nobody saw coming. So the interval is counted from
+    // when the board comes free rather than from now: `ROUND_INTERVAL_MS` is
+    // twelve seconds of leaderboard, not twelve seconds that a long enough
+    // finish can eat whole. A cascade longer than the interval used to deal the
+    // next board over the top of the one that had just been decided.
+    const held = Math.max(0, room.clockHeldUntil - Date.now());
+    const wait = held + ROUND_INTERVAL_MS;
+    t.deadline = Date.now() + wait;
     t.timer = setTimeout(() => {
       // The room may have been torn down while the leaderboard was up.
       if (rooms.get(room.code) === room) nextRound(room);
-    }, ROUND_INTERVAL_MS);
+    }, wait);
   }
 
   /**
