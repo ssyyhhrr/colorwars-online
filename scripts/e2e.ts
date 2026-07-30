@@ -1050,12 +1050,28 @@ async function freePassChecks() {
     entries.push({ sock: joins[i], playerId: ack.playerId, token: ack.token });
   }
 
+  /**
+   * Dealing a board is a room change too, so `game:start` puts a room update out
+   * right behind `game:started` — it is what carries the cup the room has just
+   * built, and the room going `ingame`. It is already on the wire before any of
+   * the waits below are registered, so unless it is taken off first every one of
+   * them is handed the deal instead of the arrival it asked for.
+   *
+   * Waited for on all four sockets because which one drew seat 0 is not known
+   * until the game is, and on `status` rather than simply the next update: the
+   * room updates from the three joins went out on other sockets' acks, so one of
+   * them can still be in flight here. Those all read `lobby` and are skipped,
+   * and taking the `ingame` one off takes them off with it, the order they were
+   * sent in being the order this socket sees them.
+   */
+  const dealt = joins.map((s) => waitFor(s, 'room:update', (r) => r.status === 'ingame'));
   const startedP = waitFor(joins[0], 'game:started');
   await emitAck(joins[0], 'game:start');
   let game = (await startedP).game;
   // Seats are drawn, so these are indexed by seat and `joins` is not used again
   // except to close the sockets at the end.
   const { socks, tokens } = seating(game, entries);
+  await dealt[joins.indexOf(socks[0])];
 
   /**
    * Everything below is read from this one socket, which is watching rather than
