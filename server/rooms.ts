@@ -1109,6 +1109,19 @@ export function registerHandlers(io: Server, socket: Socket): void {
       if (player.socketId !== heldBy) {
         return cb({ ok: false, alreadyConnected: true, error: 'Already connected in another tab' });
       }
+      // And the connection that asked may have gone in that time too — the
+      // phone that dropped once drops again, the tab is closed, the refresh is
+      // refreshed. Nothing below would notice: the seat would be handed to a
+      // socket that has already said its only goodbye, so `socketId` would name
+      // a connection that can never come up for air. The seat then reads as
+      // occupied for good — `dropAwayPlayers` steps over it, no grace period is
+      // pending because none was ever started, and with no clock to flag it the
+      // turn can come to rest there and never leave. The room stops emptying
+      // too, since something in it always looks connected.
+      //
+      // So leave the seat exactly as it is and let the ordinary machinery have
+      // it. There is nobody left to answer, hence no `cb`.
+      if (!socket.connected) return;
       // The seat lets go of the old connection before the connection is cut, so
       // that its departure is a no-op: `handleDeparture` only acts for a socket
       // the seat still points at, and this is one connection replacing another

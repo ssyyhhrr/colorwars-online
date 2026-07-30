@@ -865,6 +865,48 @@ async function seatProbeChecks() {
   );
   check('and it is the same seat, not a second one', took.room.players.length === 2);
 
+  // A claim that does not survive its own probe. The seat is held by a socket
+  // that will not answer, so the request is going to wait out the full timeout
+  // — and the connection that made it goes away while it does. Nothing may be
+  // seated on its behalf: a seat stamped with a socket that has already
+  // disconnected is one nothing can ever free, and the turn coming to rest
+  // there would kill the board for everybody else in the room.
+  const third = waitFor(host, 'room:update', (v: any) => v.players.length === 3);
+  const stillQuiet = io(URL);
+  const stillQuietJoin = await emitAck(stillQuiet, 'room:join', { code, name: 'Quiet' });
+  await third;
+
+  const vanishing = io(URL);
+  vanishing.emit('room:rejoin', { code, token: stillQuietJoin.token }, () => {});
+  // Long enough to be waiting on the probe, nowhere near long enough for it to
+  // have given up: the point is to disappear in the middle of it.
+  await new Promise((r) => setTimeout(r, 300));
+  vanishing.disconnect();
+  // Out the far side of the probe's own timeout, and then some.
+  await new Promise((r) => setTimeout(r, 3000));
+
+  // The seat was left exactly as it was, so it still answers to the connection
+  // that has it — and letting go now takes the seat with it. That is the whole
+  // test: a seat stamped with a socket that has already gone could never do
+  // this, because nothing would ever match it again.
+  const freed = waitFor(
+    host,
+    'room:update',
+    (v: any) => !v.players.some((p: any) => p.id === stillQuietJoin.playerId),
+  );
+  stillQuiet.disconnect();
+  let released = true;
+  try {
+    await freed;
+  } catch {
+    released = false;
+  }
+  check(
+    'a claim whose connection died mid-probe seats nobody',
+    released,
+    released ? '' : 'the seat is held by something that can no longer let go of it',
+  );
+
   for (const s of [host, quiet, cameBack]) s.disconnect();
 }
 
