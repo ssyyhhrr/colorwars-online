@@ -1106,7 +1106,20 @@ export function registerHandlers(io: Server, socket: Socket): void {
       // two tabs reconnecting together both find it held and both go and knock.
       // Whoever got there first has it, and this request is answering about a
       // connection that is no longer the one in the chair.
-      if (player.socketId !== heldBy) {
+      //
+      // Empty is not somebody else, though. The connection being asked after
+      // can simply have gone in the meantime — closing the old tab is the
+      // ordinary way to reach this — and then the seat is sitting in its grace
+      // period with nobody in it, which is exactly the case the token is for.
+      // Turning that away told the holder of a valid token that their own seat
+      // was taken, and the client is deliberate about not arguing with that
+      // answer, so it dropped them home and left the seat to be abandoned a
+      // minute later with nothing trying to save it.
+      //
+      // The race this guard is really for is untouched: whoever got there
+      // first is a socket id, not a null, so a second claimant still finds the
+      // seat occupied and is still refused.
+      if (player.socketId !== null && player.socketId !== heldBy) {
         return cb({ ok: false, alreadyConnected: true, error: 'Already connected in another tab' });
       }
       // And the connection that asked may have gone in that time too — the

@@ -806,6 +806,7 @@ async function main() {
   await freePassChecks();
   await staleGraceChecks();
   await seatProbeChecks();
+  await seatFreedMidProbeChecks();
   await abortChecks();
   await kickChecks();
   await portChecks();
@@ -880,10 +881,10 @@ async function seatProbeChecks() {
   vanishing.emit('room:rejoin', { code, token: stillQuietJoin.token }, () => {});
   // Long enough to be waiting on the probe, nowhere near long enough for it to
   // have given up: the point is to disappear in the middle of it.
-  await new Promise((r) => setTimeout(r, 300));
+  await sleep(300);
   vanishing.disconnect();
   // Out the far side of the probe's own timeout, and then some.
-  await new Promise((r) => setTimeout(r, 3000));
+  await sleep(3000);
 
   // The seat was left exactly as it was, so it still answers to the connection
   // that has it — and letting go now takes the seat with it. That is the whole
@@ -908,6 +909,54 @@ async function seatProbeChecks() {
   );
 
   for (const s of [host, quiet, cameBack]) s.disconnect();
+}
+
+/**
+ * A seat that empties while somebody is asking after it. The probe takes real
+ * time, and the ordinary way into this is the least exotic thing a person can
+ * do: open the game in a second tab, then close the first one. The seat is then
+ * sitting in its grace period with nobody in it — which is the one case the
+ * token exists for — and being told it is taken is both untrue and expensive,
+ * because the client does not argue with that answer and the seat is abandoned
+ * a minute later with nothing trying to save it.
+ */
+async function seatFreedMidProbeChecks() {
+  console.log('\n  ..  a seat that empties while it is being asked after');
+  const answering = () => {
+    const s = io(URL);
+    s.on('room:probe', (ack: () => void) => ack());
+    return s;
+  };
+
+  const host = answering();
+  const made = await emitAck(host, 'room:create', { name: 'Host' });
+  const code: string = made.code;
+
+  // Plain, so it will not answer for itself: this is the tab that has been
+  // left open and is about to be closed. It has to be a game rather than a
+  // lobby, because a lobby seat is simply taken away when its connection goes
+  // and there is then nothing left to come back to.
+  const seated = waitFor(host, 'room:update', (v: any) => v.players.length === 2);
+  const firstTab = io(URL);
+  const firstJoin = await emitAck(firstTab, 'room:join', { code, name: 'Two' });
+  await seated;
+  const dealt = waitFor(host, 'game:started');
+  check('a game is on', (await emitAck(host, 'game:start')).ok);
+  await dealt;
+
+  // The second tab asks after the seat, and the first is closed while it waits.
+  const secondTab = answering();
+  const claim = emitAck(secondTab, 'room:rejoin', { code, token: firstJoin.token });
+  await sleep(300);
+  firstTab.disconnect();
+  const got = await claim;
+  check(
+    'a seat emptied mid-probe goes to whoever was asking with its token',
+    got.ok === true,
+    got.ok ? '' : (got.alreadyConnected ? 'told the seat was taken' : (got.error ?? '')),
+  );
+
+  for (const s of [host, secondTab]) s.disconnect();
 }
 
 /**
