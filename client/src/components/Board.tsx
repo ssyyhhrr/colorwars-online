@@ -771,7 +771,9 @@ export default function Board({
               {/* The drop itself, drawn in its own ink rather than in anybody's
                   colour, so a marker can never be mistaken for a circle. */}
               {power && (
-                <span className={`power${dropped === key ? ' landing' : ''}`}>
+                <span
+                  className={`power${dropped === key ? ' landing' : ''}${marked ? ' inside' : ''}`}
+                >
                   <PowerUpIcon kind={power} />
                 </span>
               )}

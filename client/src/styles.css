@@ -1542,6 +1542,9 @@ textarea {
      board like its neighbours: a flat 2px is most of a --pre-ring on an
      eleven-wide board. */
   --pre-gap: max(1px, min(2px, calc(16px / var(--size))));
+  /* The empty square's own colour. Shared with the drop marker, which paints a
+     centre of it over the rainbow to leave a ring behind. */
+  --tile: #f6f3e4;
   display: grid;
   gap: var(--gap);
   width: var(--board, min(620px, 94vw));
@@ -1550,7 +1553,7 @@ textarea {
 .cell {
   position: relative;
   aspect-ratio: 1;
-  background: #f6f3e4;
+  background: var(--tile);
   border-radius: var(--cell-r);
   display: flex;
   align-items: center;
@@ -1605,21 +1608,86 @@ textarea {
 /*
  * A power-up drop waiting on an empty square, in chaos mode.
  *
- * Drawn in ink rather than in a hue: the colour has to be one no player can
- * hold and one an abandoned seat's grey is not either, or a marker would read
- * as somebody's circle. About three fifths of the square, which is what still
- * holds up at eleven wide on a phone — the cell cannot get any bigger, so the
- * legibility lever is the drawing rather than this number.
+ * A rainbow ring turning at the square's edge over a wash of the same colours
+ * breathing underneath, so a drop reads as a prize rather than as one more mark
+ * on the board. It is deliberately every colour at once: the eight player hues
+ * cover the wheel, so nothing is free, and what keeps a drop from being read as
+ * somebody's circle is the silhouette — a square filling the cell against a
+ * round one at 80% of it — rather than the hue it once was.
  *
- * The glyph inherits this through `currentColor`, which is also what lets the
- * firing animation recolour it without a second copy of the artwork.
+ * Everything stays inside the cell's own box. The gap between squares is 3-6px,
+ * so a bloom past the edge would land on the neighbouring circles.
  */
 .power {
   position: absolute;
-  inset: 20%;
-  color: #4a483f;
+  inset: 0;
+  /* The marker's own radius, named so the punched-out centre and the stepped-in
+     variant below can both be worked out from it. */
+  --drop-r: var(--cell-r);
+  border-radius: var(--drop-r);
+  /* Clips the oversized gradient below to the tile as it turns. */
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #2e2b24;
   pointer-events: none;
-  opacity: 0.85;
+}
+
+/* One square can carry the last-move ring as well — a Crater empties the square
+   it was played on, and that lap's drop can then land there. Both marks sit on
+   the edge, so this one steps inside it, exactly as the premove ring does. */
+.power.inside {
+  inset: calc(var(--ring) + var(--pre-gap));
+  --drop-r: calc(var(--cell-r) - var(--ring) - var(--pre-gap));
+}
+
+/* The rainbow itself, under everything. Oversized to its own diagonal and
+   centred, so the corners of the square stay covered through a full turn. */
+.power::before {
+  content: '';
+  position: absolute;
+  width: 141.5%;
+  height: 141.5%;
+  top: -20.75%;
+  left: -20.75%;
+  background: conic-gradient(
+    #ff3b5c,
+    #ff9f1a,
+    #ffe14d,
+    #35d07f,
+    #2ea8ff,
+    #a05cff,
+    #ff3b5c
+  );
+  animation: drop-spin 3.2s linear infinite;
+}
+
+/*
+ * The centre, painted back in the square's own colour so what is left of the
+ * rainbow is a ring around it. Fading this is the breathing wash — the colours
+ * already turning underneath, let through and taken away again — which is why
+ * the glow behind the glyph is always the stretch of ring standing over it
+ * rather than a second gradient to keep in step with the first.
+ *
+ * Its period is deliberately not a multiple of the ring's: locked together they
+ * would beat in step and read mechanical.
+ */
+.power::after {
+  content: '';
+  position: absolute;
+  inset: var(--ring);
+  border-radius: calc(var(--drop-r) - var(--ring));
+  background: var(--tile);
+  animation: drop-breathe 2.4s ease-in-out infinite;
+}
+
+/* Above both, and sized here rather than on the glyph itself so the legend's
+   own sizing is untouched. */
+.power .power-glyph {
+  position: relative;
+  width: 60%;
+  height: 60%;
 }
 
 .power-glyph {
@@ -1628,8 +1696,25 @@ textarea {
   height: 100%;
 }
 
+@keyframes drop-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+
+@keyframes drop-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+}
+
 /* A fresh drop arriving, on the beat the board comes free — so it lands rather
-   than appearing between two frames. */
+   than appearing between two frames. The whole marker lands as one: ring, wash
+   and glyph are all inside this element. */
 .power.landing {
   animation: power-land 0.34s cubic-bezier(0.2, 0.9, 0.3, 1.4);
 }
@@ -2265,6 +2350,18 @@ textarea {
      only the pop it lands with goes. */
   .power.landing {
     animation: none;
+  }
+
+  /* The rainbow is what says this is worth taking, so it stays; the turning and
+     the breathing go. Held at the wash's bright end rather than its dim one, so
+     the mark is no fainter than the one everybody else is looking at. */
+  .power::before {
+    animation: none;
+  }
+
+  .power::after {
+    animation: none;
+    opacity: 0.5;
   }
 
   /* Unlike the premove ring and the last-move ring, these go altogether. They
