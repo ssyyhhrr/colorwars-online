@@ -1683,9 +1683,13 @@ textarea {
 }
 
 /* Above both, and sized here rather than on the glyph itself so the legend's
-   own sizing is untouched. */
+   own sizing is untouched. `::after` is the marker's last child, so position
+   alone leaves the wash painting over the glyph — and at the top of its breath
+   the wash is opaque cream, which hides the glyph completely. The z-index is
+   what actually puts the ink above it. */
 .power .power-glyph {
   position: relative;
+  z-index: 1;
   width: 60%;
   height: 60%;
 }
