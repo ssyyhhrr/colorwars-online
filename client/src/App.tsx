@@ -333,10 +333,15 @@ export default function App() {
       }
       socket.emit('room:rejoin', { code: session.code, token: session.token }, (res: any) => {
         if (!res?.ok) {
-          // Another tab holds the seat: it is alive, not lost. The session in
-          // localStorage is that tab's key to reclaiming it on its next
-          // reconnect, so it must survive this tab — and this tab must not
-          // take a second seat in the same room either.
+          // Another tab holds the seat, and has answered the server to say so —
+          // which is why there is nothing to retry here. A seat still held by a
+          // connection nobody is behind is handed back rather than refused, so
+          // this is the case where somebody really is sitting in it.
+          //
+          // It is alive, not lost. The session in localStorage is that tab's
+          // key to reclaiming it on its next reconnect, so it must survive this
+          // tab — and this tab must not take a second seat in the same room
+          // either.
           if (res?.alreadyConnected) {
             setScreen((s) => (s === 'home' ? s : 'home'));
             showToast(res.error ?? 'Already connected in another tab');

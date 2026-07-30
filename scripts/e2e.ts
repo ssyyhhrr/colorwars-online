@@ -720,12 +720,67 @@ async function main() {
   await clockChecks();
   await freePassChecks();
   await staleGraceChecks();
+  await seatProbeChecks();
   await abortChecks();
   await kickChecks();
   await portChecks();
 
   console.log(failures === 0 ? '\nE2E PASSED' : `\n${failures} FAILURES`);
   process.exit(failures === 0 ? 0 : 1);
+}
+
+/**
+ * Which of two connections a seat belongs to.
+ *
+ * A seat is held by a socket, and a socket can outlive the person on the far end
+ * of it: a phone that drops off a network does not get to close anything on the
+ * way out, so this side goes on holding a connection nobody is behind until its
+ * ping times out — most of a minute, all of it spent turning away the one person
+ * whose seat it is. So the seat is asked to answer for itself before anybody is
+ * turned away from it.
+ *
+ * The rest of the harness opens plain sockets, which is fine everywhere else:
+ * nothing is ever probed unless a second connection turns up holding a seated
+ * player's token, and this is the only place that happens.
+ */
+async function seatProbeChecks() {
+  console.log('\n  ..  a seat held by a connection nobody is behind');
+  // What a real client does, and the whole of what it does: see `room:probe`.
+  const answering = () => {
+    const s = io(URL);
+    s.on('room:probe', (ack: () => void) => ack());
+    return s;
+  };
+
+  const host = answering();
+  const made = await emitAck(host, 'room:create', { name: 'Held' });
+  const code: string = made.code;
+
+  // A second tab, with the first still very much there.
+  const second = answering();
+  const refused = await emitAck(second, 'room:rejoin', { code, token: made.token });
+  check('a seat that answers for itself is not handed over', !refused.ok);
+  check('and the client is told it is alive rather than lost', refused.alreadyConnected === true);
+  second.disconnect();
+
+  // The same again against a connection that is still here as far as this side
+  // is concerned and has nobody behind it. A plain socket and not `answering()`:
+  // saying nothing is the whole of what is being modelled.
+  const seated = waitFor(host, 'room:update', (v) => v.players.length === 2);
+  const quiet = io(URL);
+  const quietJoin = await emitAck(quiet, 'room:join', { code, name: 'Gone' });
+  await seated;
+
+  const cameBack = answering();
+  const took = await emitAck(cameBack, 'room:rejoin', { code, token: quietJoin.token });
+  check(
+    'a seat nobody answers for goes back to whoever holds its token',
+    took.ok,
+    took.error ?? '',
+  );
+  check('and it is the same seat, not a second one', took.room.players.length === 2);
+
+  for (const s of [host, quiet, cameBack]) s.disconnect();
 }
 
 /**

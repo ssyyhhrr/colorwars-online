@@ -34,6 +34,18 @@ import type {
 
 const RECONNECT_MS = 60_000;
 /**
+ * How long a connection sitting in a seat is given to answer for itself when
+ * somebody else turns up holding that seat's token.
+ *
+ * Generous next to the round trip it is really waiting on — a tab that is there
+ * answers in tens of milliseconds — because of which way the two mistakes cut.
+ * Taking too long to answer costs the tab its seat; not waiting long enough
+ * costs somebody a seat that was still theirs. So the wait is set well past any
+ * plausible round trip, and the only person it is spent by is the one already
+ * waiting to get back in.
+ */
+const SEAT_PROBE_MS = 2_500;
+/**
  * How long the host's seat is kept in the lobby when their connection drops. A
  * page refresh is a disconnect followed a moment later by a reconnect, and the
  * host leaving takes the room with it — the badge, and the room itself when
@@ -408,6 +420,26 @@ function pausesOf(room: Room): PauseInfo[] {
  */
 function heldFor(room: Room): number {
   return Math.max(0, room.clockHeldUntil - Date.now());
+}
+
+/**
+ * Is the connection sitting in a seat actually still on the other end of it?
+ *
+ * Asked because "there is a socket in this seat" and "somebody is in this
+ * chair" are not the same thing. A phone that loses its network does not get to
+ * close its connection on the way out: the client notices at once and comes
+ * back on a new one, while this side is still holding a socket that will not be
+ * declared dead until its ping times out — the better part of a minute, and the
+ * whole of it spent turning away the one person whose seat it is.
+ *
+ * A live client answers this in a round trip. Nothing else does, which is the
+ * point: an unanswered probe is the only proof available that the far end has
+ * gone, short of waiting for the ping.
+ */
+function answersProbe(holder: Socket): Promise<boolean> {
+  return new Promise((resolve) => {
+    holder.timeout(SEAT_PROBE_MS).emit('room:probe', (err: Error | null) => resolve(!err));
+  });
 }
 
 /** The room's record for whoever is sitting in one of the game's seats. */
@@ -1020,7 +1052,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     broadcastRoom(room);
   });
 
-  socket.on('room:rejoin', (payload, cb) => {
+  socket.on('room:rejoin', async (payload, cb) => {
     if (typeof cb !== 'function') return;
     const code = typeof payload?.code === 'string' ? payload.code.trim().toUpperCase() : '';
     const room = rooms.get(code);
@@ -1032,9 +1064,36 @@ export function registerHandlers(io: Server, socket: Socket): void {
     const player = token ? room?.players.find((p) => p.token === token) : undefined;
     if (!room || !player) return cb({ ok: false, error: 'Room not found' });
     if (player.socketId !== null) {
-      // Flagged so the client knows the seat is alive and held, not lost —
-      // it must not throw away the session the other tab is still using.
-      return cb({ ok: false, alreadyConnected: true, error: 'Already connected in another tab' });
+      const heldBy = player.socketId;
+      const holder = io.sockets.sockets.get(heldBy);
+      if (holder && (await answersProbe(holder))) {
+        // Somebody really is sitting there. Flagged so the client knows the
+        // seat is alive and held, not lost — it must not throw away the session
+        // the other tab is still using.
+        return cb({ ok: false, alreadyConnected: true, error: 'Already connected in another tab' });
+      }
+      // Nothing answered, so what was holding the seat is a socket and not a
+      // person: this is the same client coming back on a new connection, and
+      // the token it is holding is the only claim to that seat there is.
+      //
+      // Waiting on the probe is real time, and the room may not have survived
+      // it — everybody else could have walked out and taken it with them.
+      if (rooms.get(code) !== room || !room.players.includes(player)) {
+        return cb({ ok: false, error: 'Room not found' });
+      }
+      // The seat may also have changed hands while this was asking after it —
+      // two tabs reconnecting together both find it held and both go and knock.
+      // Whoever got there first has it, and this request is answering about a
+      // connection that is no longer the one in the chair.
+      if (player.socketId !== heldBy) {
+        return cb({ ok: false, alreadyConnected: true, error: 'Already connected in another tab' });
+      }
+      // The seat lets go of the old connection before the connection is cut, so
+      // that its departure is a no-op: `handleDeparture` only acts for a socket
+      // the seat still points at, and this is one connection replacing another
+      // rather than a player leaving the table.
+      player.socketId = null;
+      holder?.disconnect(true);
     }
     // Their own seat, but not one there is any coming back to.
     if (player.forfeited) {
