@@ -516,6 +516,17 @@ export default function Board({
   const canQueue = !isEnded(game) && me?.status === 'active';
   const myColor = me ? boardColor(me) : null;
 
+  /**
+   * The board to draw. Normally the one held here — the game's, played out a
+   * wave at a time — but a round of a cup can deal a board of a different width
+   * to the one before it, and this component is not remounted between rounds.
+   * The render that arrives with the new game therefore still has the old
+   * board's grid in state, and drawing that against the new game's mask reads
+   * off the end of it. The server's grid is what to draw until the effect above
+   * has caught up, which is the very next commit.
+   */
+  const shown = grid.length === game.size ? grid : game.grid;
+
   /** Pick this square for the next turn, or let it go if it is already picked. */
   const toggle = (r: number, c: number) =>
     setPremove((p) => {
@@ -535,7 +546,7 @@ export default function Board({
         } as React.CSSProperties
       }
     >
-      {grid.map((row, r) =>
+      {shown.map((row, r) =>
         row.map((cell, c) => {
           const key = cellKey(r, c);
           // Not part of the map. Drawn as nothing at all — no tile, so the page

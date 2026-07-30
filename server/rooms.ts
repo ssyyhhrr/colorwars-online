@@ -1153,6 +1153,11 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // out of the last one is still sitting right here, so this is not something
     // leaving the room takes care of on its own; see `dealRound`.
     dealRound(room, room.players);
+    // The cup that was just built rides in on this, and nothing else would carry
+    // it until the first round ended — which is what the room tag reads its
+    // `Round 1/3` off. `nextRound` broadcasts after its own deal for the same
+    // reason.
+    broadcastRoom(room);
     reply({ ok: true });
   });
 
