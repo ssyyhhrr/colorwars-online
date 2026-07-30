@@ -238,7 +238,11 @@ export default function App() {
       // on its way out, in which case this is a fresh occurrence and gets its own
       // turn; collapsing into a pill that is leaving would lose the message.
       if (queue.at(-1) === msg && !(leaving && queue.length === 1)) {
-        setToastDwell((n) => n + 1);
+        // Restart the dwell only when the message said twice is the one on
+        // screen. A duplicate of something still waiting its turn has nothing
+        // to restart — bumping the dwell there would hold the *showing* pill up
+        // for another full 3.5s, which is not what was said twice.
+        if (queue.length === 1) setToastDwell((n) => n + 1);
         return;
       }
       commitToast({ queue: [...queue, msg], leaving });
