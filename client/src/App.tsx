@@ -124,6 +124,14 @@ export default function App() {
   const [hostId, setHostId] = useState('');
   const [playerId, setPlayerId] = useState('');
   const [moveEvent, setMoveEvent] = useState<MoveEvent | null>(null);
+  /**
+   * When the server stops refusing moves on the board we are looking at, as a
+   * moment on this machine — turned from the length of time it arrives as at
+   * the instant it arrives, which is the only point at which the two clocks are
+   * being compared. Only ever set from a payload that hands over a whole board:
+   * a move carries its own timing, and the board works that out for itself.
+   */
+  const [heldUntil, setHeldUntil] = useState(0);
   const [pauses, setPauses] = useState<PauseInfo[]>([]);
   // Non-null only while the wheel showing who starts is on screen.
   const [reveal, setReveal] = useState<{ spin: number } | null>(null);
@@ -215,6 +223,7 @@ export default function App() {
     setRoom(null);
     setGame(null);
     setMoveEvent(null);
+    setHeldUntil(0);
     setReveal(null);
     setPauses([]);
     setPlayerId('');
@@ -249,6 +258,7 @@ export default function App() {
         setGame(res.game);
         setPauses(res.pauses ?? []);
         setMoveEvent(null);
+        setHeldUntil(Date.now() + (res.heldFor ?? 0));
         setReveal(null);
         setSpectating(true);
         spectatingRef.current = true;
@@ -348,6 +358,7 @@ export default function App() {
         setHostId(res.room.hostId);
         setPauses(res.pauses ?? []);
         setMoveEvent(null);
+        setHeldUntil(Date.now() + (res.heldFor ?? 0));
         setSpectating(false);
         spectatingRef.current = false;
         rememberRoomInUrl(res.code);
@@ -391,6 +402,7 @@ export default function App() {
           setSpectating(false);
           setGame(null);
           setMoveEvent(null);
+          setHeldUntil(0);
           setPauses([]);
           setReveal(null);
           setScreen('lobby');
@@ -402,6 +414,7 @@ export default function App() {
       if (view.status === 'lobby') {
         setGame(null);
         setMoveEvent(null);
+        setHeldUntil(0);
         setPauses([]);
         setReveal(null);
         setScreen((s) => (s === 'home' ? s : 'lobby'));
@@ -413,6 +426,9 @@ export default function App() {
       setHostId(payload.hostId);
       setPauses(payload.pauses);
       setMoveEvent(null);
+      // Set rather than extended: a board dealt now owns its own wheel, and
+      // whatever the round before it was still holding died with it.
+      setHeldUntil(Date.now() + (payload.heldFor ?? 0));
       // Only on the event itself, so someone rejoining a game in progress is
       // not shown a draw that happened without them. The landing point rides
       // along with it, so every player's wheel stops in the same place.
@@ -789,6 +805,7 @@ export default function App() {
           <Game
             game={game}
             moveEvent={moveEvent}
+            heldUntil={heldUntil}
             playerId={playerId}
             hostId={hostId}
             roomPlayers={room.players}

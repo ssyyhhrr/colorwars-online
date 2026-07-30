@@ -911,6 +911,14 @@ async function clockChecks() {
     clock.startsIn > REVEAL_TOTAL_MS - 500 && clock.startsIn <= REVEAL_TOTAL_MS,
     `${clock.startsIn}ms`,
   );
+  // The same window, said out loud to the board rather than only to the clock:
+  // a board that arrives already spoken for has to be told, or it comes alive
+  // under the wheel and swallows every tap until the wheel lands.
+  check(
+    'and the board is handed the same window it is being held for',
+    gs.heldFor > REVEAL_TOTAL_MS - 500 && gs.heldFor <= REVEAL_TOTAL_MS,
+    `${gs.heldFor}ms`,
+  );
 
   const { socks: seatSock, tokens: seatToken } = seating(gs.game, [
     { sock: host, playerId: made.playerId, token: made.token },
@@ -1014,6 +1022,9 @@ async function clockChecks() {
     token: seatToken[dropperSeat],
   });
   check('the dropped player comes back', rejoin.ok);
+  // Nothing is being played out on the board they walked back onto, and the ack
+  // says so — the same field that would have carried the rest of a cascade.
+  check('onto a board nothing is holding', rejoin.heldFor === 0, `${rejoin.heldFor}ms`);
   const ru = await resumeP;
   check('the clock goes back to whoever is on turn', ru.game.clock.running === onTurn);
   // Not to the millisecond, which this used to ask for and so failed about one
@@ -1099,6 +1110,13 @@ async function freePassChecks() {
   const seen = await emitAck(watch2, 'room:spectate', { code });
   check('and so is the next', (await secondWatcher).spectators === 2);
   check('who is handed the count as it stands', seen.room.spectators === 2);
+  // Walking in under the wheel: what is left of it comes with the board, so a
+  // watcher's copy is as busy as everybody else's rather than starting free.
+  check(
+    'and what is left of the draw they walked in on',
+    seen.heldFor > 0 && seen.heldFor <= REVEAL_TOTAL_MS,
+    `${seen.heldFor}ms`,
+  );
 
   const watcherGone = waitFor(socks[0], 'room:update');
   watch2.emit('room:leave');

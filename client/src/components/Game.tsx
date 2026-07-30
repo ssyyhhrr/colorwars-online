@@ -200,6 +200,7 @@ function Leaderboard({ standings }: { standings: TournamentStanding[] }) {
 export default function Game({
   game,
   moveEvent,
+  heldUntil,
   playerId,
   hostId,
   roomPlayers,
@@ -215,6 +216,8 @@ export default function Game({
 }: {
   game: GameState;
   moveEvent: MoveEvent | null;
+  /** Straight through to the board; see `Board`'s own note on it. */
+  heldUntil: number;
   playerId: string;
   hostId: string;
   /** Who is actually connected right now, which the game state does not say. */
@@ -462,6 +465,7 @@ export default function Game({
         <Board
           game={game}
           moveEvent={moveEvent}
+          heldUntil={heldUntil}
           myIndex={myIndex}
           canPlay={!!myTurn}
           onCell={onMove}

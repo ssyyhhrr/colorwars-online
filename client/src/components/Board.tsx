@@ -120,6 +120,7 @@ function untouched(cell: Cell | undefined, at: Premove): boolean {
 export default function Board({
   game,
   moveEvent,
+  heldUntil,
   myIndex,
   canPlay,
   onCell,
@@ -129,6 +130,17 @@ export default function Board({
 }: {
   game: GameState;
   moveEvent: MoveEvent | null;
+  /**
+   * When the server stops refusing moves on this board, as a moment on this
+   * machine — 0 for a board nothing is being held over. Every payload that
+   * hands over a whole board carries it, so a board arrived at rather than
+   * played into knows where it stands without a move to work it out from.
+   *
+   * Not a hint: it replaces whatever this board had worked out for itself,
+   * because it is the only one of the two that came from the side doing the
+   * refusing. See `showUntil`.
+   */
+  heldUntil: number;
   myIndex: number;
   canPlay: boolean;
   onCell: (r: number, c: number) => void;
@@ -216,6 +228,12 @@ export default function Board({
    * — the server is still refusing moves over the rest of this window, so
    * anything let through early is rejected, and a premove spent that way is a
    * turn that never gets played.
+   *
+   * Worked out from the move for as long as there is a move to work it out
+   * from, and taken from `heldUntil` whenever a whole board arrives instead —
+   * which is the only way it can be right for a board this component has not
+   * watched a move on, and the only way a hold left over from a round that is
+   * over stops outliving it.
    */
   const showUntil = useRef(0);
 
@@ -239,6 +257,17 @@ export default function Board({
     () => playableMask(game.shapeId, game.size),
     [game.shapeId, game.size],
   );
+
+  /**
+   * The server has said how long it is still holding this board. Declared
+   * above the effect that reads it so that it runs first: a board arriving and
+   * the hold that came with it are set in the same commit, and the wrong order
+   * would have the board deciding what to do about a window it had not been
+   * told about yet.
+   */
+  useEffect(() => {
+    showUntil.current = heldUntil;
+  }, [heldUntil]);
 
   useEffect(() => {
     if (moveEvent && moveEvent.seq !== lastSeq.current) {
@@ -484,6 +513,12 @@ export default function Board({
         settle(false);
         return;
       }
+      // Busy, and said so rather than assumed: a board reset out from under a
+      // cascade is already settling, but one arrived at — a rejoin, a watcher
+      // walking in, the wheel of a fresh round — has never been. Left to
+      // itself it would call the board free while the server is still refusing
+      // moves, and every tap of that window goes nowhere.
+      settle(true);
       timers.current.push(setTimeout(() => settle(false), left));
     }
   }, [moveEvent, game, myIndex, onCallout]);

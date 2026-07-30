@@ -335,6 +335,21 @@ export interface GameStarted {
    * the same wheel stop in the same place.
    */
   spin: number;
+  /**
+   * How much longer the server will refuse moves on this board, in ms — the
+   * draw for who opens, here, and whatever a move had left over on the other
+   * two payloads that carry this. A length of time rather than a moment in
+   * time, for the reason `PauseInfo.remaining` gives.
+   *
+   * Sent because a board arriving at one of these three points has no move to
+   * work it out from: `moveShowMs` off the last move is how the client knows
+   * this the rest of the time, and someone who has just walked in has not seen
+   * one. Without it a fresh board declares itself free while the server is
+   * still refusing moves — every tap in that window silently swallowed — and a
+   * board that has one left over from a round already finished stays locked
+   * after the server has let go of it.
+   */
+  heldFor: number;
 }
 
 export type GameUpdateReason = 'move' | 'pause' | 'resume' | 'abandon' | 'timeout';

@@ -400,6 +400,16 @@ function pausesOf(room: Room): PauseInfo[] {
   return list;
 }
 
+/**
+ * What is left of the server's refusal to accept moves, measured from now —
+ * the same window `syncClock` holds a seat's clock over, and the same one the
+ * board on screen is still playing a move out across. Sent to anyone arriving
+ * at a board they have no move to work it out from. See `GameStarted.heldFor`.
+ */
+function heldFor(room: Room): number {
+  return Math.max(0, room.clockHeldUntil - Date.now());
+}
+
 /** The room's record for whoever is sitting in one of the game's seats. */
 function seatHolder(room: Room, seat: number): RoomPlayer | undefined {
   const inSeat = room.game?.players[seat];
@@ -611,6 +621,12 @@ export function registerHandlers(io: Server, socket: Socket): void {
       // 0 to 1, from the same source as the shuffle. 2^30 buckets is far more
       // resolution than a wheel a few hundred pixels across can show.
       spin: randomInt(2 ** 30) / 2 ** 30,
+      // The wheel, from the board's point of view: nothing may be played until
+      // it lands, and this is how long that is. Read straight off the hold set
+      // two lines up rather than restating `REVEAL_TOTAL_MS`, so the number the
+      // client refuses taps over and the number the server refuses them over
+      // cannot drift apart.
+      heldFor: heldFor(room),
     };
     io.to(room.code).emit('game:started', started);
   }
@@ -727,7 +743,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // The draw for who opens may still be on screen, and no board is playable
     // until it lands. The clock changes hands now so that everyone knows where
     // it has gone, but it does not begin to move until the wheel has stopped.
-    const held = Math.max(0, room.clockHeldUntil - Date.now());
+    const held = heldFor(room);
     clock.running = seat;
     clock.startsIn = held;
     room.clockSince = Date.now() + held;
@@ -993,6 +1009,10 @@ export function registerHandlers(io: Server, socket: Socket): void {
       game: room.game,
       pauses: pausesOf(room),
       hostId: room.hostId,
+      // Same again for a watcher arriving part-way through a move: the board
+      // they are handed is the one the cascade has already finished on, and it
+      // must not come alive until that cascade would have.
+      heldFor: heldFor(room),
     });
     // After the ack, not before: this reaches the arrival too, and until their
     // own reply has landed they do not yet know they are watching — so the
@@ -1071,6 +1091,11 @@ export function registerHandlers(io: Server, socket: Socket): void {
       game: room.game,
       restored,
       pauses: pausesOf(room),
+      // They may have walked back in on top of a cascade that was crossing the
+      // board when they dropped. Their own board has no memory of it — this tab
+      // may be a fresh page — so it is told what is left of it rather than
+      // starting free and having its first tap refused.
+      heldFor: heldFor(room),
     });
   });
 
