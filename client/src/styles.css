@@ -1389,12 +1389,20 @@ textarea {
   white-space: nowrap;
 }
 
+/* A floor wide enough for three digits — boards run to 11x11, so a count can
+   reach 121 — because a chip widening as its count crosses from 9 to 10 can
+   rewrap the whole chips row, and a row appearing or vanishing moves the board
+   by far more than the digit was worth. The same reasoning as `.chip-clock`
+   below, and the same 40px. */
 .chip-count {
   font-weight: 900;
+  font-variant-numeric: tabular-nums;
   background: #f0ede0;
   border-radius: 999px;
   padding: 1px 8px;
   font-size: 0.8rem;
+  min-width: 40px;
+  text-align: center;
 }
 
 /* Tabular figures, so a clock counting down does not jitter the chip wider and
@@ -1425,19 +1433,51 @@ textarea {
   animation: pulse 1s infinite;
 }
 
+/* The slot the pill sits in. Fixed to the tallest the pill can ever be, so the
+   board below does not move when the banner gains a second line — which it
+   does whenever a premove is set, and again while anyone is placing their
+   opening circle. Both of those come and go between turns, and the board
+   jumping a line's height each way is the whole of what this is for.
+
+   The height is reserved here rather than on the pill so that a one-line
+   banner still draws as a one-line pill; the empty space is inside the slot,
+   which has no background of its own, so nothing shows it.
+
+   Two lines is the ceiling for every string the banner can produce, measured
+   against this font stack at 320px with the longest name the server will
+   accept. `min-height` rather than `height` all the same: a device whose
+   fallback font is wider still gets a readable third line and one board move,
+   which is better than a pill overlapping the board.
+
+   No media query. The wrap point is a function of font metrics as much as of
+   width, so a breakpoint would be tuned to one font and miss on another — and
+   this way a zoomed desktop, whose viewport narrows to phone widths, is
+   covered by the same rule. */
 .turn-banner {
+  --banner-font: 0.95rem;
+  --banner-line: 1.2;
+  --banner-pad-y: 8px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: calc(2 * var(--banner-line) * var(--banner-font) + 2 * var(--banner-pad-y));
+}
+
+.banner-pill {
   display: flex;
   align-items: center;
   gap: 10px;
   background: rgba(255, 255, 255, 0.75);
   border-radius: 999px;
-  padding: 8px 18px;
+  padding: var(--banner-pad-y) 18px;
   font-weight: 700;
-  font-size: 0.95rem;
+  font-size: var(--banner-font);
+  line-height: var(--banner-line);
   text-align: center;
 }
 
-.turn-banner.mine {
+.turn-banner.mine .banner-pill {
   background: #fff;
   box-shadow: 0 4px 14px rgba(60, 60, 40, 0.18);
 }

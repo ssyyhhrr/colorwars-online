@@ -458,7 +458,7 @@ export default function Game({
       </div>
 
       <div className={`turn-banner${myTurn ? ' mine' : ''}`}>
-        <span>{banner}</span>
+        <span className="banner-pill">{banner}</span>
       </div>
 
       <div className="board-wrap">
