@@ -24,6 +24,14 @@ const FILES = {
   move: '/sounds/move.wav',
   /** One wave of a chain reaction landing. Pitched; see `captureVoices`. */
   capture: '/sounds/capture.wav',
+  /**
+   * A power-up going off mid-chain, in chaos mode. One sound for all six: they
+   * share a beat and the screen is already saying which of them it was, and six
+   * near-identical thuds would be six files to balance for no information at
+   * all. Played pitched down for a fresh drop landing at the end of a move,
+   * which is the same event running the other way.
+   */
+  power: '/sounds/power.wav',
   /** The board becoming yours. */
   turn: '/sounds/turn.wav',
   /** A clock reaching zero. */
@@ -55,6 +63,9 @@ const LEVEL: Record<Sound, number> = {
   // A stack of three rather than one note now, but their shares add to exactly
   // one, so this is still the level of a single sound. See `captureVoices`.
   capture: 0.55,
+  // Louder than a wave: it is the beat the whole board stops for, and it lands
+  // on its own rather than in a run.
+  power: 0.6,
   turn: 0.45,
   timeout: 0.6,
   join: 0.5,

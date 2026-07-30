@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { GREY, colorFor } from '../../../shared/colors';
 import { cellCounts, seatOf } from '../../../shared/game';
 import { placesInRound } from '../../../shared/tournament';
+import { POWER_UPS, type PowerUpKind } from '../../../shared/powerups';
 import type {
   Callout,
   CalloutKind,
@@ -146,6 +147,12 @@ const CALLOUT_TEXT: Record<CalloutKind, string> = {
   bang: 'BANG!',
   'not-enough': 'Not enough!',
   'let-back-in': 'Let back in!',
+  // Chaos mode's six, sourced from the table itself so a power-up's name lives
+  // in one place — the same strings the how-to-play legend is headed with.
+  ...(Object.fromEntries(POWER_UPS.map((p) => [p.kind, p.callout])) as Record<
+    PowerUpKind,
+    string
+  >),
 };
 
 interface LiveCallout extends Callout {

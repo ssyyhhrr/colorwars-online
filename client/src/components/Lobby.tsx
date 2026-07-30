@@ -46,6 +46,7 @@ export default function Lobby({
   onTimeControl,
   onTournament,
   onMapShape,
+  onChaos,
   onLeave,
   onToast,
 }: {
@@ -57,6 +58,7 @@ export default function Lobby({
   onTimeControl: (id: string | null) => void;
   onTournament: (rounds: number | null) => void;
   onMapShape: (id: string) => void;
+  onChaos: (on: boolean) => void;
   onLeave: () => void;
   onToast: (msg: string) => void;
 }) {
@@ -260,6 +262,34 @@ export default function Lobby({
           /* Not theirs to set, but theirs to know: the board they are about to
              play on is half of what the game is. */
           <p className="map-set">{mapShapeLabel(room.mapShapeId)}</p>
+        )}
+      </div>
+
+      {/* Last of the settings, because it is a yes or no rather than a choice
+          from a set — so it reads as a modifier on everything above it. */}
+      <div className="chaos-pick">
+        <p className="pick-label" id="chaos-pick-label">
+          Chaos mode
+        </p>
+        {isHost ? (
+          <div className="time-row chaos-row" role="group" aria-labelledby="chaos-pick-label">
+            {[false, true].map((on) => (
+              <button
+                key={on ? 'on' : 'off'}
+                type="button"
+                aria-pressed={room.chaos === on}
+                className={`time-opt${room.chaos === on ? ' picked' : ''}`}
+                onClick={() => onChaos(on)}
+              >
+                {on ? 'Power-ups' : 'Off'}
+              </button>
+            ))}
+          </div>
+        ) : (
+          /* Not theirs to set, but very much theirs to know: a board that
+             sprouts power-ups is a different game, and finding that out once
+             the first one lands is a nasty surprise. */
+          <p className="chaos-set">{room.chaos ? 'Power-ups' : 'Off'}</p>
         )}
       </div>
 

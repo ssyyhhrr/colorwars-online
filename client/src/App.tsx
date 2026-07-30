@@ -558,6 +558,12 @@ export default function App() {
     });
   };
 
+  const chooseChaos = (on: boolean) => {
+    socket.emit('room:chaos', { on }, (res: any) => {
+      if (!res?.ok) showToast(res?.error ?? 'Could not set chaos mode');
+    });
+  };
+
   const playAgain = () => socket.emit('game:playAgain');
 
   // Skipping what is left of the leaderboard's countdown. The server refuses
@@ -648,6 +654,9 @@ export default function App() {
                 ? ' · Decider'
                 : ` · Round ${room.tournament.round}/${room.tournament.rounds}`)}
             {room.timeControlId && ` · ${timeControlLabel(room.timeControlId)}`}
+            {/* Last of the rules, for the same reason it is last in the lobby:
+                it is a modifier on all of them rather than one of the set. */}
+            {room.chaos && ' · Chaos'}
             {room.spectators > 0 && (
               <>
                 {' · '}
@@ -771,6 +780,7 @@ export default function App() {
             onTimeControl={chooseTimeControl}
             onTournament={chooseTournament}
             onMapShape={chooseMapShape}
+            onChaos={chooseChaos}
             onLeave={leaveRoom}
             onToast={showToast}
           />

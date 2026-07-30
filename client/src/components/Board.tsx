@@ -14,11 +14,13 @@ import { playableMask } from '../../../shared/mapShapes';
 // player tapped it or a chain reached it, and however long the chain runs on.
 // These live in shared because the server holds the next player's clock for
 // exactly as long as the board here makes them wait — see `moveShowMs`.
-import { FLIGHT_MS, SETTLE_MS, SQUARE_UP_MS, moveShowMs } from '../../../shared/timing';
+import { EFFECT_MS, FLIGHT_MS, SQUARE_UP_MS, moveShowMs } from '../../../shared/timing';
 import { GREY, colorFor } from '../../../shared/colors';
+import { type PowerUpKind, powerUpByKind } from '../../../shared/powerups';
 import type { MoveEvent } from '../App';
 import { dotPositions, dotStyle } from '../dots';
 import { CAPTURE_GAP_MS, play, playCapture } from '../sound';
+import PowerUpIcon from './PowerUpIcon';
 
 type Dir = 'up' | 'down' | 'left' | 'right';
 
@@ -47,6 +49,14 @@ interface Premove {
   dots: number;
 }
 
+/** A power-up in the middle of going off, for the beat it owns the board. */
+interface Firing {
+  kind: PowerUpKind;
+  /** The square it fired from. Quake has no single one, and is marked on the board instead. */
+  r: number;
+  c: number;
+}
+
 const NOWHERE: ReadonlySet<string> = new Set();
 const NO_BURSTS: ReadonlyMap<string, Burst> = new Map();
 const cellKey = (r: number, c: number) => `${r},${c}`;
@@ -58,7 +68,10 @@ function cloneGrid(grid: Cell[][]): Cell[][] {
 function applyUpdates(grid: Cell[][], updates: CellUpdate[]): Cell[][] {
   const next = cloneGrid(grid);
   for (const u of updates) {
-    next[u.r][u.c] = { owner: u.owner, dots: u.dots };
+    // The drop marker comes across with everything else, and absent means gone:
+    // a wave that collects one has to clear its icon, and the drop that lands at
+    // the end of a move has to plant one.
+    next[u.r][u.c] = { owner: u.owner, dots: u.dots, power: u.power };
   }
   return next;
 }
@@ -141,6 +154,17 @@ export default function Board({
   // Squares a projectile has just been delivered to. Their circles are already
   // on screen — the projectile flew there — so they must not be born again.
   const [landed, setLanded] = useState<ReadonlySet<string>>(NOWHERE);
+  /**
+   * The power-up currently going off, or null. Its own beat in the sequence
+   * rather than something riding a wave: on a wide wave that collects two
+   * prizes, a board rearranging itself silently is unreadable.
+   */
+  const [firing, setFiring] = useState<Firing | null>(null);
+  /**
+   * A drop that has just landed, for one beat, so its marker arrives rather
+   * than appearing between two frames.
+   */
+  const [dropped, setDropped] = useState<string | null>(null);
   // How long dots take to slide into a new layout. Held here so that a chain
   // played faster than full speed shortens the rotation to match, instead of
   // bursting on top of a movement that is still running.
@@ -227,6 +251,8 @@ export default function Board({
       setGrid((g) => applyUpdates(g, [move.tap]));
       setBursts(NO_BURSTS);
       setLanded(NOWHERE);
+      setFiring(null);
+      setDropped(null);
       // Your own only. It is the answer to having tapped — or, after a premove,
       // to a turn that took itself — and neither is anything to tell the rest
       // of the table about. What somebody else's move did is still heard: a
@@ -235,7 +261,11 @@ export default function Board({
       // From here the board is this move's, until it has been shown and had its
       // beat. Whatever happens below, nothing waiting on a turn may cut in.
       settle(true);
-      showUntil.current = Date.now() + moveShowMs(move.steps.length);
+      // Waves and effect beats are paced differently and counted apart, exactly
+      // as the server counts them to hold the next player's clock.
+      const waveCount = move.steps.filter((s) => !s.effect).length;
+      const effectCount = move.steps.length - waveCount;
+      showUntil.current = Date.now() + moveShowMs(waveCount, effectCount);
 
       /**
        * The same beats for everybody, reduced motion included.
@@ -264,10 +294,17 @@ export default function Board({
         // layout — every opening circle goes down this way, and so does every
         // tap that leaves a circle short of bursting. The board is that turn's
         // until they have, which is `moveShowMs(0)`.
+        // A move that sets nothing off is still a move a drop can land at the
+        // end of, and most moves are that move.
+        const quietDrop = move.drop;
         timers.current.push(
           setTimeout(() => {
             settle(false);
             onSettled?.(seq);
+            if (quietDrop) {
+              setDropped(cellKey(quietDrop.r, quietDrop.c));
+              play('power', 0.72);
+            }
           }, squareUp),
         );
         return;
@@ -295,8 +332,53 @@ export default function Board({
         else (byStep.get(co.step) ?? byStep.set(co.step, []).get(co.step)!).push(co);
       }
 
+      /**
+       * The running clock the whole move is scheduled off. A step advances it
+       * by its own length — a wave by `perStep`, a power-up by the held beat it
+       * owns — rather than everything being `lead + i * perStep`, which only
+       * held while every step was the same length.
+       */
+      let at = lead;
+      /** How many waves have been placed: the pitch climbs with those, not with steps. */
+      let wavesPlaced = 0;
+      /** The last capture sound placed, so the floor under their spacing holds. */
+      let lastSound = -Infinity;
+
       steps.forEach((step, i) => {
-        const launchAt = lead + i * perStep;
+        const effect = step.effect;
+        if (effect) {
+          // The chain stops for it: the board takes the effect's changes and
+          // holds, and the wave after this fires from a board it has changed.
+          const fireAt = at;
+          const updates = step.updates;
+          timers.current.push(
+            setTimeout(() => {
+              setGrid((g) => applyUpdates(g, updates));
+              setBursts(NO_BURSTS);
+              setLanded(NOWHERE);
+              setFiring({ kind: effect.kind, r: effect.r, c: effect.c });
+              play('power');
+            }, fireAt),
+          );
+          timers.current.push(setTimeout(() => setFiring(null), fireAt + EFFECT_MS));
+          // Its name rises off the mover's chip on the same moment, which is
+          // what says which of the six just happened.
+          const dueHere = byStep.get(i);
+          if (dueHere?.length) {
+            timers.current.push(
+              setTimeout(() => {
+                for (const co of dueHere) onCallout?.(co);
+              }, fireAt),
+            );
+          }
+          at += EFFECT_MS;
+          return;
+        }
+
+        const launchAt = at;
+        const waveIndex = wavesPlaced;
+        at += perStep;
+        wavesPlaced += 1;
         // The whole wave empties together and throws together.
         const emptied = step.exploded.map((e) => ({ r: e.r, c: e.c, dots: 0, owner: null }));
         const wave = new Map<string, Burst>(
@@ -328,10 +410,11 @@ export default function Board({
         // squares change hands as the dots arrive, and that is the moment worth
         // marking. Higher for every wave the chain has already been through, so
         // a reaction crossing the board is heard climbing as well as watched
-        // spreading.
-        timers.current.push(
-          setTimeout(() => playCapture(i), lead + flyMs + i * perSound),
-        );
+        // spreading — by wave rather than by step, so the climb does not jump a
+        // note every time a power-up goes off between two of them.
+        const soundAt = Math.max(launchAt + flyMs, lastSound + perSound);
+        lastSound = soundAt;
+        timers.current.push(setTimeout(() => playCapture(waveIndex), soundAt));
 
         // On the landing too, the same instant as the sound: what the callout
         // is naming is the fat projectile arriving, not the circle emptying.
@@ -348,19 +431,28 @@ export default function Board({
       // The last blast has landed and the board is the next player's. One
       // moment for all three of the things that were once separate: the board
       // comes free, the result is allowed to be announced, and anything lined
-      // up may go. `lead + steps * perStep + SETTLE_MS` is `moveShowMs(steps)`,
-      // which is the same window the server is refusing moves over.
+      // up may go. The walk above ends exactly `SETTLE_MS` short of
+      // `moveShowMs(waves, effects)`, which is the same window the server is
+      // refusing moves over.
+      const drop = move.drop;
       timers.current.push(
         setTimeout(
           () => {
             setGrid(cloneGrid(finalGame.grid));
             setBursts(NO_BURSTS);
             setLanded(NOWHERE);
+            setFiring(null);
             settle(false);
             onSettled?.(seq);
             for (const co of onSettleCallouts) onCallout?.(co);
+            // A fresh drop arrives with the board coming free, not during the
+            // cascade: it was not part of what the move did.
+            if (drop) {
+              setDropped(cellKey(drop.r, drop.c));
+              play('power', 0.72);
+            }
           },
-          lead + steps.length * perStep + SETTLE_MS,
+          moveShowMs(waveCount, effectCount),
         ),
       );
     } else if (!moveEvent) {
@@ -368,6 +460,7 @@ export default function Board({
       setGrid(cloneGrid(game.grid));
       setBursts(NO_BURSTS);
       setLanded(NOWHERE);
+      setFiring(null);
       // The board catches up to the server at once, but it comes free only when
       // the move that was playing would have finished — the rest of that window
       // still belongs to it as far as the server is concerned. Nothing left to
@@ -537,7 +630,10 @@ export default function Board({
 
   return (
     <div
-      className="board"
+      // A Quake has no single square to fire from — it takes a dot off every
+      // circle there is — so it is marked on the board itself rather than on a
+      // cell that would be arbitrary.
+      className={`board${firing?.kind === 'quake' ? ' quaking' : ''}`}
       style={
         {
           gridTemplateColumns: `repeat(${game.size}, 1fr)`,
@@ -585,8 +681,15 @@ export default function Board({
           // notes that answers that.
           // The middle gets its own words. It is shut on an empty board, where
           // "too close to another player" would name a player who isn't there.
+          // A drop sitting here, waiting to be collected. Only ever on an empty
+          // square, so it can never be hidden under somebody's circle.
+          const power = owner == null ? cell.power : undefined;
+          // This square's own power-up going off, right now. Quake is left out:
+          // it belongs to the whole board and is marked there.
+          const fires = firing && firing.kind !== 'quake' && firing.r === r && firing.c === c;
           const notes = [
             shutMiddle ? 'the middle square is closed' : shut ? 'too close to another player' : '',
+            power ? `${powerUpByKind(power).label} power-up` : '',
             marked ? `${lastName} played here` : '',
             premoved ? 'premove set' : '',
           ]
@@ -595,7 +698,8 @@ export default function Board({
           return (
             <button
               key={key}
-              className={`cell${shut ? ' blocked' : ''}${clickable ? ' clickable' : ''}${premovable ? ' premovable' : ''}${burst ? ' bursting' : ''}`}
+              data-kind={fires ? firing.kind : undefined}
+              className={`cell${shut ? ' blocked' : ''}${clickable ? ' clickable' : ''}${premovable ? ' premovable' : ''}${burst ? ' bursting' : ''}${fires ? ' firing' : ''}`}
               style={
                 activeTint && owner === activeSeat ? { backgroundColor: activeTint } : undefined
               }
@@ -613,6 +717,14 @@ export default function Board({
               {marked && lastColor && (
                 <span className="last-move" style={{ '--last': lastColor } as React.CSSProperties}>
                   {flashSeq !== null && <span key={flashSeq} className="last-flash" />}
+                </span>
+              )}
+
+              {/* The drop itself, drawn in its own ink rather than in anybody's
+                  colour, so a marker can never be mistaken for a circle. */}
+              {power && (
+                <span className={`power${dropped === key ? ' landing' : ''}`}>
+                  <PowerUpIcon kind={power} />
                 </span>
               )}
 

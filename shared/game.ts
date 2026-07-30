@@ -8,6 +8,7 @@ import type {
   GameState,
 } from './types';
 import { DEFAULT_SHAPE_ID, isPlayable, mapShapeById, playableMask } from './mapShapes';
+import { POWER_UP_WEIGHT_TOTAL, type PowerUpKind, drawPowerUp } from './powerups';
 
 export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 8;
@@ -53,6 +54,8 @@ export function gridSizeFor(playerCount: number, shapeId: string = DEFAULT_SHAPE
 export interface CreateGameOptions {
   /** Which silhouette to cut the board into; see `shared/mapShapes`. */
   shapeId?: string;
+  /** Whether power-up drops land on this board; see `shared/powerups`. */
+  chaos?: boolean;
 }
 
 /**
@@ -95,6 +98,11 @@ export function createGame(
     // Untimed unless the room hands it a clock: the game rules know nothing
     // about time, they only carry it from seat to seat.
     clock: null,
+    // Off unless the room asked for it, and carrying no schedule yet: the first
+    // lap is drawn when the openings are done and the playing phase begins.
+    // Nothing drops during placement — a prize on the board then would turn the
+    // opening into a race for it and hand seat 0 first pick.
+    chaos: opts.chaos ? { nextDropIn: 0 } : null,
     lastMove: null,
     // Nobody has gone out yet, so there is no finishing order to speak of.
     knockouts: [],
@@ -112,6 +120,22 @@ export interface MoveOutcome {
   tap?: CellUpdate;
   steps?: ExplosionStep[];
   callouts?: Callout[];
+  /** Chaos mode: the drop that landed at the end of this move, if one did. */
+  drop?: CellUpdate;
+}
+
+/**
+ * Everything a move needs that is not the board.
+ *
+ * Randomness is injected, never taken: `createGame` takes its seat order
+ * already shuffled precisely so it stays a pure function of its input, and
+ * chaos mode follows the same rule — a test stubs `rand` and knows the answer.
+ */
+export interface MoveDeps {
+  /** Uniform integer in [0, n). Supplied by the room from node:crypto. */
+  rand: (n: number) => number;
+  /** Dev overrides, threaded in from the server's env. Absent in production. */
+  chaos?: { every: number | null; force: PowerUpKind | null };
 }
 
 const DIRS = [
@@ -119,6 +143,14 @@ const DIRS = [
   [1, 0],
   [0, -1],
   [0, 1],
+] as const;
+
+/** Shockwave's geometry, and the only place the game reads a diagonal. */
+const DIAGONALS = [
+  [-1, -1],
+  [-1, 1],
+  [1, -1],
+  [1, 1],
 ] as const;
 
 /**
@@ -238,7 +270,13 @@ export function firstDoubleWave(steps: ExplosionStep[]): number {
   return steps.findIndex((s) => s.exploded.some((e) => e.times >= 2));
 }
 
-export function applyMove(state: GameState, playerIndex: number, r: number, c: number): MoveOutcome {
+export function applyMove(
+  state: GameState,
+  playerIndex: number,
+  r: number,
+  c: number,
+  deps?: MoveDeps,
+): MoveOutcome {
   if (state.phase === 'ended') return { ok: false, error: 'The game is over' };
   if (playerIndex !== state.currentTurn) return { ok: false, error: 'Not your turn' };
   const player = state.players[playerIndex];
@@ -270,7 +308,7 @@ export function applyMove(state: GameState, playerIndex: number, r: number, c: n
     player.hasPlaced = true;
     const tap: CellUpdate = { r, c, dots: 3, owner: playerIndex };
     state.lastMove = { r, c, seat: playerIndex };
-    advancePlacement(state);
+    advancePlacement(state, deps);
     return { ok: true, tap, steps: [] };
   }
 
@@ -292,7 +330,7 @@ export function applyMove(state: GameState, playerIndex: number, r: number, c: n
   state.lastMove = { r, c, seat: playerIndex };
   player.hasMoved = true;
   const steps: ExplosionStep[] = [];
-  if (cell.dots >= 4) explodeChain(state, r, c, playerIndex, steps);
+  if (cell.dots >= 4) explodeChain(state, r, c, playerIndex, steps, deps);
   updateEliminations(state);
 
   const callouts: Callout[] = [];
@@ -300,11 +338,24 @@ export function applyMove(state: GameState, playerIndex: number, r: number, c: n
 
   // Every wave from the one the doubled circle actually fires in to the end of
   // the chain — but only when that run is long enough to read as a run.
-  if (double >= 0 && steps.length - double >= 3) {
+  //
+  // Waves only, in both the measuring and the marking. A power-up firing is a
+  // beat of its own and no part of the chain's rhythm, so counting effect beats
+  // toward the run would lengthen it for free and dropping a BANG on one would
+  // name something that never went off.
+  const run = double < 0 ? 0 : steps.slice(double).filter((s) => !s.effect).length;
+  if (double >= 0 && run >= 3) {
     for (let i = double; i < steps.length; i++) {
-      callouts.push({ seat: playerIndex, kind: 'bang', step: i });
+      if (!steps[i].effect) callouts.push({ seat: playerIndex, kind: 'bang', step: i });
     }
   }
+
+  // The power-up's name rises off the collector's chip at the beat it fires on.
+  // The collector is always the mover, so this is the same seat every other
+  // kind already belongs to — six new words and nothing new on the wire.
+  steps.forEach((step, i) => {
+    if (step.effect) callouts.push({ seat: playerIndex, kind: step.effect.kind, step: i });
+  });
 
   // Was the mover properly behind, and did this actually take something back?
   const mine = countsBefore[playerIndex];
@@ -330,8 +381,22 @@ export function applyMove(state: GameState, playerIndex: number, r: number, c: n
     callouts.push({ seat: playerIndex, kind: 'not-enough', step: null });
   }
 
+  // The lap runs down at the end of a move, whatever the move did. Skipped once
+  // the game is over: a board nobody will ever play on again wants no prizes on
+  // it, and the result overlay is what is on screen.
+  let drop: CellUpdate | null = null;
+  if (state.chaos && !isEnded(state)) {
+    state.chaos.nextDropIn -= 1;
+    if (state.chaos.nextDropIn <= 0) {
+      // Null when the board has no empty square left to put one on: that lap's
+      // drop is simply skipped, and the schedule is redrawn either way.
+      drop = dropPowerUp(state, deps);
+      scheduleDrop(state, deps);
+    }
+  }
+
   if (!isEnded(state)) advanceTurn(state);
-  return { ok: true, tap, steps, callouts };
+  return { ok: true, tap, steps, callouts, ...(drop ? { drop } : null) };
 }
 
 /**
@@ -353,11 +418,19 @@ function explodeChain(
   startC: number,
   byPlayer: number,
   steps: ExplosionStep[],
+  deps?: MoveDeps,
 ): void {
   // Read once for the whole chain: it is the same board throughout, and this is
   // the hottest loop in the game.
   const playable = playableMask(state.shapeId, state.size);
   let firing: ExplodedCell[] = [{ r: startR, c: startC, times: 1 }];
+  /**
+   * Chaos mode: drops this chain has picked up and not yet set off, in the
+   * order they were collected. Bounded by the number of drops on the board —
+   * each is deleted from its square the instant it is collected and no effect
+   * ever creates one — so draining this always terminates.
+   */
+  const pending: Collected[] = [];
   let guard = 0;
   while (firing.length > 0 && guard++ < MAX_CHAIN) {
     // Empty the whole wave before any of it delivers, so the order circles are
@@ -371,10 +444,7 @@ function explodeChain(
     // One entry per square, holding its state after everything has landed —
     // a square reached from two sides at once must not be reported twice.
     const touched = new Map<string, CellUpdate>();
-    const note = (r: number, c: number) => {
-      const cell = state.grid[r][c];
-      touched.set(key(r, c), { r, c, dots: cell.dots, owner: cell.owner });
-    };
+    const note = noteInto(state, touched);
     for (const { r, c } of firing) note(r, c);
 
     // Total the wave's deliveries before applying any of them: how often a
@@ -398,7 +468,12 @@ function explodeChain(
 
     // Only a square this wave landed on can have reached four; everything else
     // is untouched and was already below it.
-    const next: ExplodedCell[] = [];
+    //
+    // A map rather than a list, because an effect has to be able to reach into
+    // it: to add a burst, to bump one already queued, and — for a Crater or a
+    // Quake — to take one out again. A blast queued on a square a Crater has
+    // just wiped must not go off.
+    const next = new Map<string, ExplodedCell>();
     for (const { r, c, dots } of incoming.values()) {
       const cell = state.grid[r][c];
       const before = cell.dots;
@@ -408,15 +483,259 @@ function explodeChain(
       const times = Math.min(Math.max(0, dots - fills + 1), MAX_TIMES);
       cell.dots = Math.min(before + dots, 4);
       cell.owner = byPlayer;
+      // Collection, and the only place it can happen on a wave: a drop only
+      // ever sits on an empty square, and this loop is the one place an empty
+      // square gains an owner. `note` a line later carries `power: undefined`,
+      // which clears the marker on every client for free.
+      if (cell.power) {
+        pending.push({ r, c, kind: cell.power });
+        delete cell.power;
+      }
       note(r, c);
-      if (times > 0) next.push({ r, c, times });
+      if (times > 0) next.set(key(r, c), { r, c, times });
     }
 
     steps.push({ exploded: firing, updates: [...touched.values()] });
     if (!opponentCellsRemain(state, byPlayer)) break; // board conquered, stop the chain
 
-    firing = next;
+    // Anything this wave picked up fires before the next wave does, each with a
+    // held beat of its own — so wave 4 goes off from a board the power-up has
+    // already changed. That is the whole point of resolving inside the chain:
+    // a pickup bends the cascade that found it.
+    while (pending.length > 0 && guard++ < MAX_CHAIN) {
+      const hit = pending.shift()!;
+      steps.push(applyEffect(state, hit, byPlayer, next, pending, playable, deps));
+      if (!opponentCellsRemain(state, byPlayer)) return; // conquered mid-effect
+    }
+
+    firing = [...next.values()];
   }
+}
+
+/** A drop picked up and waiting to go off, with the square it was sitting on. */
+interface Collected {
+  r: number;
+  c: number;
+  kind: PowerUpKind;
+}
+
+/**
+ * One entry per square in a step's updates, holding its state after everything
+ * that step does has landed — a square reached twice must not be reported twice.
+ */
+function noteInto(state: GameState, into: Map<string, CellUpdate>) {
+  return (r: number, c: number) => {
+    const cell = state.grid[r][c];
+    into.set(key(r, c), { r, c, dots: cell.dots, owner: cell.owner, power: cell.power });
+  };
+}
+
+/**
+ * One power-up going off, mid-chain, as its own step: `exploded` empty and
+ * `effect` set, which is what tells the board this is a held beat rather than a
+ * wave. Everything it touched goes out in `updates`.
+ *
+ * Every neighbour loop skips a hole exactly as it skips off the board — same
+ * line, same rule — so a shape's mask holds for effects as it does for blasts.
+ * Overload, Mutiny and Quake read ownership only and need no mask check: a hole
+ * is never owned.
+ */
+function applyEffect(
+  state: GameState,
+  hit: Collected,
+  byPlayer: number,
+  next: Map<string, ExplodedCell>,
+  pending: Collected[],
+  playable: boolean[][],
+  deps?: MoveDeps,
+): ExplosionStep {
+  const touched = new Map<string, CellUpdate>();
+  const note = noteInto(state, touched);
+  const on = (r: number, c: number) =>
+    r >= 0 && c >= 0 && r < state.size && c < state.size && playable[r][c];
+  /** Queue a burst for the wave after this one, or bump one already queued. */
+  const queue = (r: number, c: number) => {
+    const at = next.get(key(r, c));
+    if (at) at.times = Math.min(at.times + 1, MAX_TIMES);
+    else next.set(key(r, c), { r, c, times: 1 });
+  };
+  /**
+   * Take the drop off a square this effect is about to change. Collection is
+   * collection however it happens: Wildfire planting a circle on a Quake sets
+   * that Quake off, and a Crater wipes a square only after whatever was sitting
+   * on it has fired.
+   */
+  const collect = (r: number, c: number) => {
+    const cell = state.grid[r][c];
+    if (!cell.power) return;
+    pending.push({ r, c, kind: cell.power });
+    delete cell.power;
+  };
+
+  const { r, c, kind } = hit;
+  switch (kind) {
+    case 'overload': {
+      // Straight to four and queued to burst. It may already be queued — the
+      // deliveries that collected this drop can themselves have carried the
+      // square past four — in which case it goes off once more than it would
+      // have.
+      const cell = state.grid[r][c];
+      cell.owner = byPlayer;
+      cell.dots = 4;
+      note(r, c);
+      queue(r, c);
+      break;
+    }
+    case 'shockwave': {
+      for (const [dr, dc] of DIAGONALS) {
+        const nr = r + dr;
+        const nc = c + dc;
+        if (!on(nr, nc)) continue;
+        collect(nr, nc);
+        const cell = state.grid[nr][nc];
+        cell.dots = Math.min(cell.dots + 1, 4);
+        cell.owner = byPlayer;
+        note(nr, nc);
+        if (cell.dots >= 4) queue(nr, nc);
+      }
+      break;
+    }
+    case 'mutiny': {
+      // The biggest enemy circle anywhere, ties drawn rather than settled by
+      // whichever the scan met first. Written defensively for a board with no
+      // enemy circle on it, though there is always one: `opponentCellsRemain`
+      // tests exactly this set and is re-checked before any effect fires.
+      let best = -1;
+      const targets: [number, number][] = [];
+      for (let rr = 0; rr < state.size; rr++) {
+        for (let cc = 0; cc < state.size; cc++) {
+          const cell = state.grid[rr][cc];
+          if (cell.owner === null || cell.owner === byPlayer) continue;
+          if (cell.dots > best) {
+            best = cell.dots;
+            targets.length = 0;
+          }
+          if (cell.dots === best) targets.push([rr, cc]);
+        }
+      }
+      if (targets.length > 0) {
+        const [tr, tc] = targets[deps?.rand?.(targets.length) ?? 0];
+        const cell = state.grid[tr][tc];
+        cell.owner = byPlayer;
+        note(tr, tc);
+        if (cell.dots >= 4) queue(tr, tc);
+      }
+      break;
+    }
+    case 'wildfire': {
+      // The exact complement of Overload: empty ground only, one dot each, so
+      // nothing it plants can ever reach four and it never touches `next`.
+      for (const [dr, dc] of DIRS) {
+        const nr = r + dr;
+        const nc = c + dc;
+        if (!on(nr, nc)) continue;
+        const cell = state.grid[nr][nc];
+        if (cell.owner !== null) continue;
+        collect(nr, nc);
+        cell.owner = byPlayer;
+        cell.dots = 1;
+        note(nr, nc);
+      }
+      break;
+    }
+    case 'crater': {
+      // Material leaves the board rather than changing hands, which is what
+      // keeps it from inflating whoever is already ahead.
+      const wipe = (wr: number, wc: number) => {
+        if (!on(wr, wc)) return;
+        collect(wr, wc);
+        const cell = state.grid[wr][wc];
+        cell.owner = null;
+        cell.dots = 0;
+        note(wr, wc);
+        next.delete(key(wr, wc));
+      };
+      wipe(r, c);
+      for (const [dr, dc] of DIRS) wipe(r + dr, c + dc);
+      break;
+    }
+    case 'quake': {
+      // Drops are untouched: they only ever sit on empty squares, and this
+      // reads owners only.
+      for (let rr = 0; rr < state.size; rr++) {
+        for (let cc = 0; cc < state.size; cc++) {
+          const cell = state.grid[rr][cc];
+          if (cell.owner === null) continue;
+          cell.dots -= 1;
+          if (cell.dots <= 0) {
+            cell.dots = 0;
+            cell.owner = null;
+          }
+          note(rr, cc);
+          // A four dropped to a three is no longer going off.
+          if (cell.dots < 4) next.delete(key(rr, cc));
+        }
+      }
+      break;
+    }
+  }
+
+  return {
+    exploded: [],
+    updates: [...touched.values()],
+    effect: { kind, r, c, seat: byPlayer },
+  };
+}
+
+/**
+ * Draw how many moves away the next drop is: one lap of the table, landing at a
+ * point in it drawn uniformly. The lap is the number of active seats and is
+ * recounted every time, so a table that loses a player laps faster.
+ *
+ * Guarded against the game having already been decided in the same call —
+ * `advancePlacement` runs `checkWinner` a line before this.
+ */
+function scheduleDrop(state: GameState, deps?: MoveDeps): void {
+  if (!state.chaos || state.phase !== 'playing' || isEnded(state)) return;
+  const every = deps?.chaos?.every;
+  if (every) {
+    state.chaos.nextDropIn = every;
+    return;
+  }
+  const lap = state.players.filter((p) => p.status === 'active').length;
+  state.chaos.nextDropIn = 1 + (deps?.rand?.(Math.max(1, lap)) ?? 0);
+}
+
+/**
+ * Put a drop on a random empty playable square, or answer null when there is no
+ * such square — late on a saturated board that lap's drop is simply skipped.
+ *
+ * Uniform over every candidate, with no positional bias at all: the leader
+ * holds more board and so reaches more drops, but they also eat the hazards,
+ * and the balance is carried by the drop table rather than by a hidden hand on
+ * placement.
+ */
+function dropPowerUp(state: GameState, deps?: MoveDeps): CellUpdate | null {
+  // Row-major, so a stubbed `rand` names a reproducible square.
+  const free: [number, number][] = [];
+  for (let r = 0; r < state.size; r++) {
+    for (let c = 0; c < state.size; c++) {
+      const cell = state.grid[r][c];
+      // The mask, not merely emptiness: a hole has `owner: null` too, and a
+      // drop in one would be invisible — nothing draws it — and uncollectable,
+      // since every move into it is refused and the chain skips it.
+      if (cell.owner === null && !cell.power && isPlayable(state.shapeId, state.size, r, c)) {
+        free.push([r, c]);
+      }
+    }
+  }
+  if (free.length === 0) return null;
+  const [r, c] = free[deps?.rand?.(free.length) ?? 0];
+  // Drawn at spawn rather than at collection, which visibility forces: the icon
+  // has to be decided before it can be drawn.
+  const kind = deps?.chaos?.force ?? drawPowerUp(deps?.rand?.(POWER_UP_WEIGHT_TOTAL) ?? 0);
+  state.grid[r][c].power = kind;
+  return { r, c, dots: 0, owner: null, power: kind };
 }
 
 function opponentCellsRemain(state: GameState, byPlayer: number): boolean {
@@ -428,7 +747,14 @@ function opponentCellsRemain(state: GameState, byPlayer: number): boolean {
   return false;
 }
 
-function advancePlacement(state: GameState): void {
+/**
+ * `deps` is only ever wanted for chaos mode's first lap, and only the move that
+ * ends the placement phase can want it. `abandonPlayer` reaches this without a
+ * set — a player walking out mid-opening — and the fallback there is a drop
+ * after the first move of the playing phase, which is a legal point in the lap
+ * rather than a special case.
+ */
+function advancePlacement(state: GameState, deps?: MoveDeps): void {
   // One pass over the seats, wrapping round. Placement starts at seat 0 and
   // runs up the order, so the wrap never has to look behind the current seat
   // for somebody skipped — it is what ends the phase, by coming all the way
@@ -456,6 +782,10 @@ function advancePlacement(state: GameState): void {
   // Carrying on round the table hands play back to whoever placed first.
   advanceTurn(state);
   checkWinner(state);
+  // The opening is over, so chaos mode's first lap is drawn. After
+  // `checkWinner`, which may already have decided the game — a board nobody
+  // will play on wants no schedule.
+  scheduleDrop(state, deps);
 }
 
 export function advanceTurn(state: GameState): void {

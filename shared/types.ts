@@ -1,3 +1,5 @@
+import type { PowerUpKind } from './powerups';
+
 export type Phase = 'placement' | 'playing' | 'ended';
 export type PlayerStatus = 'active' | 'abandoned' | 'eliminated';
 
@@ -5,6 +7,14 @@ export interface Cell {
   /** Seat index of the owning player, or null when empty. */
   owner: number | null;
   dots: number;
+  /**
+   * Chaos mode only: the drop sitting here, waiting to be collected. Only ever
+   * set on an empty, playable square — which is what gives collection a single
+   * definition, since gaining an owner is the one thing that happens to an
+   * empty square. Optional, so a game with the mode off serialises exactly as
+   * it always did and nothing existing has to change.
+   */
+  power?: PowerUpKind;
 }
 
 export interface GamePlayer {
@@ -50,6 +60,21 @@ export interface ClockState {
   startsIn: number;
 }
 
+/**
+ * Chaos mode's own state, or null when the room is playing without it — the
+ * same shape `clock` already uses for untimed play.
+ */
+export interface ChaosState {
+  /**
+   * Playing-phase moves left before the next drop lands, counted down at the
+   * end of each move. Redrawn as `1 + rand(activeSeats)` when it reaches zero
+   * and when the playing phase begins, so each lap of the table holds exactly
+   * one drop at a point in it nobody can plan around. A fixed position in the
+   * lap would permanently favour whichever seat moves after it.
+   */
+  nextDropIn: number;
+}
+
 /** The square somebody last played on, so the board can say where it was. */
 export interface LastMove {
   r: number;
@@ -79,6 +104,13 @@ export interface GameState {
   /** The clocks, or null when the room is playing untimed. */
   clock: ClockState | null;
   /**
+   * Chaos mode's schedule, or null when the room is playing without it. Part of
+   * the state rather than something the room keeps to itself, so a board picked
+   * up part way through — rejoining, or arriving to watch — knows the mode is
+   * on without any new plumbing.
+   */
+  chaos: ChaosState | null;
+  /**
    * The square the last move was played on, or null before anyone has moved.
    * Part of the state rather than something read off the move broadcast, so a
    * board picked up part way through — rejoining, or arriving to watch — knows
@@ -100,6 +132,13 @@ export interface CellUpdate {
   c: number;
   dots: number;
   owner: number | null;
+  /**
+   * The drop sitting on this square once the wave has landed. Absent is the
+   * ordinary answer and means there is none — so a wave that collects one
+   * clears the marker on the client for free, and the drop that lands at the
+   * end of a move plants one the same way.
+   */
+  power?: PowerUpKind;
 }
 
 /** A circle going off, and how many times over. */
@@ -124,9 +163,16 @@ export interface ExplosionStep {
   exploded: ExplodedCell[];
   /** Each affected square's state once the whole wave has landed. */
   updates: CellUpdate[];
+  /**
+   * Chaos mode: this step is a power-up firing rather than a wave, and it gets
+   * a held moment of its own in the sequence. `exploded` is empty, which is
+   * what marks it — a board that silently rearranged itself mid-cascade would
+   * be unreadable, and every other beat here is paced to be read.
+   */
+  effect?: { kind: PowerUpKind; r: number; c: number; seat: number };
 }
 
-export type CalloutKind = 'bang' | 'not-enough' | 'let-back-in';
+export type CalloutKind = 'bang' | 'not-enough' | 'let-back-in' | PowerUpKind;
 
 /**
  * A short piece of text thrown off a player's chip. The server decides what
@@ -151,6 +197,13 @@ export interface MoveBroadcast {
   tap: CellUpdate;
   steps: ExplosionStep[];
   callouts: Callout[];
+  /**
+   * Chaos mode: the drop that landed at the end of this move, if one did. Not
+   * needed for correctness — it is already in the broadcast's `game.grid` — but
+   * the board wants to know which square is new, so the marker can animate in
+   * rather than appear between two frames.
+   */
+  drop?: CellUpdate;
 }
 
 export interface LobbyPlayer {
@@ -234,6 +287,12 @@ export interface RoomView {
    * appears. Never null — there is always a shape, and Square is one of them.
    */
   mapShapeId: string;
+  /**
+   * Whether the host has turned chaos mode on. Sent to everyone for the same
+   * reason the clock and the map are: walking into a board that sprouts
+   * power-ups is worth knowing before it appears.
+   */
+  chaos: boolean;
   /** The host's choice of cup length, or null for single games. Set in the lobby. */
   tournamentRounds: number | null;
   /** The cup in progress, or null when the room is playing single games. */

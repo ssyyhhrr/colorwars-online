@@ -13,6 +13,18 @@ export const FLIGHT_MS = 300;
 export const SETTLE_MS = 60;
 
 /**
+ * The held moment a firing power-up owns the board, in chaos mode.
+ *
+ * Its own constant and its own term because an effect beat has no projectile
+ * flight: nothing crosses the board, the board simply changes and is held long
+ * enough to be read. Charged to nobody's clock, since `moveShowMs` is the very
+ * window the server holds the next player's clock over. If a chain that
+ * collects four drops feels sluggish this is the number to cut, and it is the
+ * only one — all three consumers read it through `moveShowMs`.
+ */
+export const EFFECT_MS = 520;
+
+/**
  * How long a move takes to play out, from the tap landing to the board being
  * live again for whoever is next. The one definition of it, and the only thing
  * anything else should be asking:
@@ -32,10 +44,18 @@ export const SETTLE_MS = 60;
  * swing round into their new layout, and that is the whole of what that turn
  * looks like.
  *
- * @param steps how many waves the chain ran to — `MoveOutcome.steps.length`.
+ * @param waves how many waves the chain ran to — the steps that are not effect
+ *   beats, `steps.filter((s) => !s.effect).length`.
+ * @param effects how many power-ups fired inside it, each of which holds the
+ *   board for a beat of its own. Defaults to none, so every call site written
+ *   before chaos mode still gets the answer it always got.
  */
-export function moveShowMs(steps: number): number {
-  return SQUARE_UP_MS + (steps === 0 ? 0 : steps * (SQUARE_UP_MS + FLIGHT_MS) + SETTLE_MS);
+export function moveShowMs(waves: number, effects = 0): number {
+  return (
+    SQUARE_UP_MS +
+    (waves === 0 ? 0 : waves * (SQUARE_UP_MS + FLIGHT_MS) + SETTLE_MS) +
+    effects * EFFECT_MS
+  );
 }
 
 /** The wheel that decides who goes first, spun at the start of a game. */

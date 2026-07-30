@@ -508,6 +508,65 @@ textarea {
   line-height: 1.45;
 }
 
+/*
+ * Chaos mode's six, as a legend rather than as six more numbered rules with
+ * animated boards of their own — that would roughly double the modal for
+ * effects most players meet on the board first.
+ *
+ * No MiniBoard beside it, so the section takes the full width of the body.
+ */
+.power-legend {
+  display: block;
+  border-top: 2px solid #eeeadb;
+  padding-top: 16px;
+}
+
+.power-legend ul {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-top: 12px;
+}
+
+.power-legend li {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+/* Bigger than the board's marker on purpose: this is where the shape is
+   learned, and it is the same drawing either way. */
+.power-legend-icon {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  background: #f6f3e4;
+  color: #4a483f;
+}
+
+.power-legend-icon .power-glyph {
+  width: 21px;
+  height: 21px;
+}
+
+.power-legend-text {
+  font-size: 0.84rem;
+  color: #6d6b61;
+  line-height: 1.4;
+}
+
+.power-legend-text strong {
+  color: #4a483f;
+  /* The name and the sentence run on as one line of text, so the gap is drawn
+     here rather than by a wrapper that would break them apart. */
+  margin-right: 6px;
+}
+
 .mini-board {
   display: grid;
   gap: 3px;
@@ -918,6 +977,27 @@ textarea {
 
 /* What everyone but the host sees, matching `.time-set` exactly. */
 .map-set {
+  font-weight: 800;
+  color: #4a483f;
+}
+
+/* ---------- chaos mode ---------- */
+
+.chaos-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Two options, so two even columns — the same trade the cup row makes, and for
+   the same reason: an odd one stranded on a line of its own reads as an
+   afterthought rather than as one of a pair. */
+.time-row.chaos-row {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+/* What everyone but the host sees, matching `.time-set` and `.map-set`. */
+.chaos-set {
   font-weight: 800;
   color: #4a483f;
 }
@@ -1462,6 +1542,127 @@ textarea {
 }
 
 /*
+ * A power-up drop waiting on an empty square, in chaos mode.
+ *
+ * Drawn in ink rather than in a hue: the colour has to be one no player can
+ * hold and one an abandoned seat's grey is not either, or a marker would read
+ * as somebody's circle. About three fifths of the square, which is what still
+ * holds up at eleven wide on a phone — the cell cannot get any bigger, so the
+ * legibility lever is the drawing rather than this number.
+ *
+ * The glyph inherits this through `currentColor`, which is also what lets the
+ * firing animation recolour it without a second copy of the artwork.
+ */
+.power {
+  position: absolute;
+  inset: 20%;
+  color: #4a483f;
+  pointer-events: none;
+  opacity: 0.85;
+}
+
+.power-glyph {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* A fresh drop arriving, on the beat the board comes free — so it lands rather
+   than appearing between two frames. */
+.power.landing {
+  animation: power-land 0.34s cubic-bezier(0.2, 0.9, 0.3, 1.4);
+}
+
+@keyframes power-land {
+  from {
+    scale: 0.2;
+    opacity: 0;
+  }
+}
+
+/*
+ * A power-up going off: the held beat it owns the board for. A flash and a
+ * nudge in scale, and deliberately nothing that travels — the beat's length is
+ * decided in JS and is the same for everybody, so reduced motion can take the
+ * movement away below and leave the timing exactly as it was.
+ *
+ * A tint per kind, so two firing in the same chain do not read as one event
+ * happening twice. Above `.bursting`, since an effect is what the chain has
+ * stopped for.
+ */
+.cell.firing {
+  z-index: 6;
+  --fire: #ffe6a3;
+  animation: power-fire 0.52s ease-out;
+}
+
+.cell.firing[data-kind='shockwave'] {
+  --fire: #cfe9fb;
+}
+
+.cell.firing[data-kind='mutiny'] {
+  --fire: #e2d8fa;
+}
+
+.cell.firing[data-kind='wildfire'] {
+  --fire: #ffd2bd;
+}
+
+.cell.firing[data-kind='crater'] {
+  --fire: #ddd6bb;
+}
+
+@keyframes power-fire {
+  0% {
+    background-color: var(--fire);
+    transform: scale(1);
+  }
+  25% {
+    background-color: var(--fire);
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* The same beat with the movement taken out; see the reduced-motion block. */
+@keyframes power-flash {
+  0%,
+  25% {
+    background-color: var(--fire);
+  }
+}
+
+/* A Quake takes a dot off every circle there is, so it has no square to fire
+   from and is marked on the whole board instead. */
+.board.quaking {
+  animation: board-quake 0.52s ease-in-out;
+}
+
+@keyframes board-quake {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  12% {
+    transform: translate(-5px, 2px);
+  }
+  30% {
+    transform: translate(4px, -3px);
+  }
+  50% {
+    transform: translate(-4px, -1px);
+  }
+  70% {
+    transform: translate(3px, 3px);
+  }
+  86% {
+    transform: translate(-2px, 0);
+  }
+}
+
+/*
  * Where the last move was played, in the colour of whoever played it. A ring
  * around the square rather than a wash over it: the square is very likely
  * already tinted for whoever is on turn now, and the circle standing on it may
@@ -1983,6 +2184,26 @@ textarea {
     animation: none;
     /* Same again for the step inward and back out. */
     transition: none;
+  }
+
+  /* A power-up firing keeps its beat and its colour — the length of it is
+     decided in JS and is the same for everybody, and the flash is how a player
+     knows which square the effect came from. Only the movement goes: the same
+     animation, over the same time, with the scale taken out of it. Swapped
+     rather than switched off, because the square it fires from may well be
+     tinted for whoever is on turn, and only an animation outranks that. */
+  .cell.firing {
+    animation-name: power-flash;
+  }
+
+  .board.quaking {
+    animation: none;
+  }
+
+  /* Same again for a drop arriving: the marker is information and stays, and
+     only the pop it lands with goes. */
+  .power.landing {
+    animation: none;
   }
 
   /* Unlike the premove ring and the last-move ring, these go altogether. They

@@ -12,6 +12,7 @@ import {
 } from '../shared/game';
 import { timeControlById } from '../shared/timeControls';
 import { DEFAULT_SHAPE_ID, mapShapeById } from '../shared/mapShapes';
+import { POWER_UPS } from '../shared/powerups';
 import {
   ROUND_INTERVAL_MS,
   isRoundCount,
@@ -49,6 +50,19 @@ const HOST_HOLD_MS = 60_000;
  * the real one rather than to zero.
  */
 const EMPTY_ROOM_TTL_MS = Number(process.env.COLORWARS_EMPTY_ROOM_MS) || 5 * 60_000;
+
+/**
+ * Chaos mode's dev overrides: how often a drop lands, and which of the six it
+ * is. Overridable only so all six can be seen working without replaying a
+ * two-window game until the table obliges — the same trick
+ * `COLORWARS_EMPTY_ROOM_MS` plays above. Nothing sets either in production, and
+ * an unset or unreadable value falls back to the real behaviour rather than to
+ * a schedule of zero or a kind that does not exist.
+ */
+const CHAOS_RULES = {
+  every: Number(process.env.COLORWARS_CHAOS_EVERY) || null,
+  force: POWER_UPS.find((p) => p.kind === process.env.COLORWARS_CHAOS_FORCE)?.kind ?? null,
+};
 
 interface RoomPlayer {
   id: string;
@@ -156,6 +170,13 @@ interface Room {
    * the donut goes on playing the donut without being asked again.
    */
   mapShapeId: string;
+  /**
+   * Whether power-up drops land on the boards this room deals. Set in the lobby
+   * by the host and, like `timeControl` and `mapShapeId`, part of the rules
+   * everyone at the table plays to — so it is kept between games rather than
+   * cleared by `returnToLobby`.
+   */
+  chaos: boolean;
   /**
    * The host's choice of cup length, or null for single games. Lobby only, and
    * kept between cups the same way `timeControl` and `mapShapeId` are: a table
@@ -334,6 +355,7 @@ function roomView(room: Room): RoomView {
     })),
     timeControlId: room.timeControl?.id ?? null,
     mapShapeId: room.mapShapeId,
+    chaos: room.chaos,
     tournamentRounds: room.tournamentRounds,
     tournament: tournamentView(room),
     spectators: room.watchers.size,
@@ -554,9 +576,10 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // and `reassignHost` hands the room on down it.
     room.game = createGame(
       shuffled(field).map((p) => ({ id: p.id, name: p.name, color: p.color })),
-      // Every board this room deals is cut to the shape the room settled on,
-      // this round and any after it.
-      { shapeId: room.mapShapeId },
+      // Every board this room deals is cut to the shape the room settled on and
+      // played to the rules it settled on, this round and any after it — so a
+      // cup's later rounds are the same game as its first.
+      { shapeId: room.mapShapeId, chaos: room.chaos },
     );
     if (room.timeControl) {
       room.game.clock = {
@@ -856,6 +879,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       emptyTimer: null,
       timeControl: null,
       mapShapeId: DEFAULT_SHAPE_ID,
+      chaos: false,
       tournamentRounds: null,
       tournament: null,
       clockSince: null,
@@ -1097,6 +1121,22 @@ export function registerHandlers(io: Server, socket: Socket): void {
     reply({ ok: true });
   });
 
+  // The host turning chaos mode on or off. Lobby only, like the clock and the
+  // map: switching it mid-game would change the rules of a game already half
+  // played under the other set.
+  socket.on('room:chaos', (payload, cb) => {
+    const reply = typeof cb === 'function' ? cb : () => {};
+    const room = currentRoom();
+    if (!room) return reply({ ok: false, error: 'Not in a room' });
+    if (currentPlayerId() !== room.hostId) {
+      return reply({ ok: false, error: 'Only the host can set chaos mode' });
+    }
+    if (room.status !== 'lobby') return reply({ ok: false, error: 'The game has already started' });
+    room.chaos = payload?.on === true;
+    broadcastRoom(room);
+    reply({ ok: true });
+  });
+
   // The host setting the cup length. Lobby only, like the clock and the map:
   // turning a game already under way into a round of something would rewrite
   // what everybody sat down to play.
@@ -1201,7 +1241,11 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // Their thinking time comes off before the move lands, so it is charged
     // against when they played rather than when the rest of this finished.
     settleClock(room);
-    const outcome = applyMove(room.game, seat, r, c);
+    // The randomness chaos mode needs, handed in rather than taken: the rules
+    // stay a pure function of their input, and `randomInt`'s one-argument form
+    // is exactly the [0, n) this wants. Both are ignored outright when the room
+    // is not playing chaos mode.
+    const outcome = applyMove(room.game, seat, r, c, { rand: randomInt, chaos: CHAOS_RULES });
     if (!outcome.ok) return reply({ ok: false, error: outcome.error });
     // Anyone who dropped out before this point has now missed something and
     // can no longer come back.
@@ -1225,9 +1269,15 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // charge the next player for the end of an animation they are still
     // watching. The check above makes that unreachable from a socket; this
     // makes it untrue rather than merely unreachable.
+    //
+    // A power-up firing is a beat of the move too, and a longer one than a
+    // wave, so the two are counted apart — the seat receiving the turn is
+    // locked out of those beats exactly as it is out of the cascade.
+    const shown = outcome.steps!;
+    const waves = shown.filter((s) => !s.effect).length;
     room.clockHeldUntil = Math.max(
       room.clockHeldUntil,
-      Date.now() + moveShowMs(outcome.steps!.length),
+      Date.now() + moveShowMs(waves, shown.length - waves),
     );
     syncClock(room);
     broadcastGame(
@@ -1239,6 +1289,9 @@ export function registerHandlers(io: Server, socket: Socket): void {
           tap: outcome.tap!,
           steps: outcome.steps!,
           callouts: outcome.callouts ?? [],
+          // Already in the grid this update carries; here so the board knows
+          // which square is new and can land the marker on it.
+          ...(outcome.drop ? { drop: outcome.drop } : null),
         },
         ...(dropped.length ? { abandonedPlayer: dropped[0] } : null),
       }),

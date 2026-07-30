@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
+import { POWER_UPS } from '../../../shared/powerups';
 import MiniBoard, { cell, e, lined, type MiniFrame } from './MiniBoard';
+import PowerUpIcon from './PowerUpIcon';
 
 // Player 0 is coral, player 1 is sky — matching the seat colours in colors.ts.
 const YOU = 0;
@@ -235,6 +237,38 @@ export default function HowToPlay({ onClose }: { onClose: () => void }) {
               </div>
             </section>
           ))}
+
+          {/* Outside the numbered rules, since it is not one: it is a mode the
+              host turns on, and it has no MiniBoard of its own. Always here
+              rather than shown only to a room that is playing it — this modal
+              opens from the home screen, where there is no room to ask.
+              The icons are the very component the board draws, so what is
+              learned here is what a player will be looking for on it. */}
+          <section className="rule power-legend">
+            <div className="rule-text">
+              <h3>Chaos mode</h3>
+              <p>
+                If the host turns it on, power-ups drop onto empty squares as the game runs — one
+                every lap of the table, and they never expire. Take the square, by blast or by
+                chain, and it goes off there and then, bending the rest of your cascade. Two of the
+                six will hurt you as much as anybody, so they are worth steering around — or
+                driving somebody else into.
+              </p>
+              <ul>
+                {POWER_UPS.map((p) => (
+                  <li key={p.kind}>
+                    <span className="power-legend-icon">
+                      <PowerUpIcon kind={p.kind} />
+                    </span>
+                    <span className="power-legend-text">
+                      <strong>{p.label}</strong>
+                      {p.blurb}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </section>
         </div>
 
         <button className="btn primary" onClick={onClose}>

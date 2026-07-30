@@ -3,8 +3,12 @@
 //   npm run e2e
 import { createServer } from 'node:http';
 import { io, Socket } from 'socket.io-client';
-import { REVEAL_TOTAL_MS, moveShowMs } from '../shared/timing';
+import { EFFECT_MS, REVEAL_TOTAL_MS, moveShowMs } from '../shared/timing';
+import type { MoveDeps } from '../shared/game';
 import { applyMove, createGame, gridSizeFor, placementBlocked } from '../shared/game';
+import { MAP_SHAPES, isPlayable } from '../shared/mapShapes';
+import type { PowerUpKind } from '../shared/powerups';
+import type { GameState } from '../shared/types';
 import { listenWithFallback } from '../server/port';
 
 // Point at a running server, or at the Vite dev server to exercise its proxy too.
@@ -203,8 +207,337 @@ function placementRuleChecks() {
   check(`all eight seats still open on ${big.size}x${big.size}`, seated === 8, `${seated} seated`);
 }
 
+/**
+ * Chaos mode's rules, worked out on boards rather than over a socket. The whole
+ * of it is `shared/game.ts` and `shared/powerups.ts`, and the randomness is
+ * handed in — so a stub names every answer, and every one of the six can be
+ * seen resolving without replaying a two-window game until the table obliges.
+ */
+function chaosRuleChecks() {
+  console.log('\n  ..  chaos mode');
+  const seatsFor = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ id: `p${i}`, name: `P${i}`, color: i }));
+
+  /** A `rand` that hands back the numbers it is given, then zeroes for ever. */
+  const scripted = (values: number[]): MoveDeps['rand'] => {
+    const queue = [...values];
+    return (n) => Math.max(0, Math.min(queue.length ? queue.shift()! : 0, n - 1));
+  };
+  /** A `rand` that is the same sequence every run, for the scans over a shape. */
+  const seeded = (seed: number): MoveDeps['rand'] => {
+    let s = seed;
+    return (n) => {
+      s = (s * 1103515245 + 12345) & 0x7fffffff;
+      return s % n;
+    };
+  };
+
+  /** Every drop on the board, row-major. */
+  const markers = (game: GameState) => {
+    const out: { r: number; c: number; kind: string }[] = [];
+    game.grid.forEach((row, r) =>
+      row.forEach((cell, c) => {
+        if (cell.power) out.push({ r, c, kind: cell.power });
+      }),
+    );
+    return out;
+  };
+
+  /** Deal a board and put every opening down on it, first fit. */
+  function opened(players: number, shapeId: string, chaos: boolean, deps?: MoveDeps): GameState {
+    const game = createGame(seatsFor(players), { shapeId, chaos });
+    while (game.phase === 'placement') {
+      const seat = game.currentTurn;
+      let placed = false;
+      for (let r = 0; r < game.size && !placed; r++) {
+        for (let c = 0; c < game.size && !placed; c++) {
+          if (placementBlocked(game, r, c)) continue;
+          placed = applyMove(game, seat, r, c, deps).ok;
+        }
+      }
+      if (!placed) throw new Error(`nowhere left to open on ${shapeId}`);
+    }
+    return game;
+  }
+
+  /**
+   * A chaos board in the playing phase with nothing on it, so a test can write
+   * the position it wants. Everything below is a rule of the chain rather than
+   * of the opening, and playing a game into the shape wanted would say less
+   * about what is being tested.
+   */
+  function board(): GameState {
+    const game = createGame(seatsFor(2), { chaos: true });
+    game.phase = 'playing';
+    for (const p of game.players) {
+      p.hasPlaced = true;
+      p.hasMoved = true;
+    }
+    // Out of the way: these tests are about collection, not about scheduling.
+    game.chaos!.nextDropIn = 99;
+    return game;
+  }
+  const put = (game: GameState, r: number, c: number, owner: number, dots: number) => {
+    game.grid[r][c] = { owner, dots };
+  };
+  /** One move by whoever is on turn, with the deps handed in. */
+  const play = (game: GameState, r: number, c: number, deps: MoveDeps) =>
+    applyMove(game, game.currentTurn, r, c, deps);
+
+  // --- the mode being off ---
+  const plain = opened(2, 'square', false, { rand: scripted([]) });
+  check('a game dealt without chaos carries no chaos state', plain.chaos === null);
+  for (let i = 0; i < 6 && plain.phase === 'playing'; i++) {
+    const seat = plain.currentTurn;
+    const at = quietMove(plain, seat);
+    applyMove(plain, seat, at.r, at.c, { rand: scripted([]) });
+  }
+  check('and no drop ever lands on it', markers(plain).length === 0);
+
+  // --- the opening ---
+  // A prize on the board while the openings are going down would turn the
+  // opening into a race for it and hand seat 0 first pick, which is the very
+  // thing `PLACEMENT_GAP` and the closed middle are there to stop. Run with the
+  // override that drops one every single move, so anything leaking into the
+  // placement phase would show up at once.
+  const early = opened(2, 'square', true, { rand: seeded(5), chaos: { every: 1, force: null } });
+  check('nothing drops while the openings are still going down', markers(early).length === 0);
+  // Two seats, so a lap is two moves, and the 1 drawn puts this lap's drop at
+  // the second of them.
+  const started = opened(2, 'square', true, { rand: scripted([1]) });
+  check(
+    'the playing phase opens with a lap drawn',
+    started.chaos?.nextDropIn === 2,
+    `${started.chaos?.nextDropIn}`,
+  );
+
+  // --- the schedule ---
+  // Circles far apart and one dot deep, so four moves can be played without a
+  // burst: this is about when a drop lands, not about what a chain does to one.
+  const lapped = board();
+  put(lapped, 0, 0, 0, 1);
+  put(lapped, 4, 4, 1, 1);
+  lapped.chaos!.nextDropIn = 2;
+  // Per drop: the square, then the kind, then the next lap.
+  const lapDeps: MoveDeps = { rand: scripted([0, 0, 1, 0, 0, 1]) };
+  const counts: number[] = [];
+  const schedule: number[] = [];
+  for (let i = 0; i < 4; i++) {
+    const at = lapped.currentTurn === 0 ? { r: 0, c: 0 } : { r: 4, c: 4 };
+    play(lapped, at.r, at.c, lapDeps);
+    counts.push(markers(lapped).length);
+    schedule.push(lapped.chaos!.nextDropIn);
+  }
+  check(
+    'one drop lands per lap of the table, at the point in it that was drawn',
+    counts.join() === '0,1,1,2',
+    `markers after each move: ${counts.join(', ')}`,
+  );
+  check(
+    'and the lap is redrawn every time, never left at zero',
+    schedule.join() === '1,2,1,2',
+    schedule.join(', '),
+  );
+
+  // --- a board with nowhere to put one ---
+  const packed = opened(2, 'square', true, { rand: scripted([]) });
+  for (let r = 0; r < packed.size; r++) {
+    for (let c = 0; c < packed.size; c++) put(packed, r, c, (r + c) % 2, 1);
+  }
+  packed.chaos!.nextDropIn = 1;
+  const packedSeat = packed.currentTurn;
+  const mine = packed.grid.flatMap((row, r) =>
+    row.map((cell, c) => ({ r, c, cell })).filter((x) => x.cell.owner === packedSeat),
+  )[0];
+  const packedOut = applyMove(packed, packedSeat, mine.r, mine.c, { rand: scripted([]) });
+  check('a full board skips its drop rather than forcing one', markers(packed).length === 0);
+  check('and nothing is announced as having landed', packedOut.drop === undefined);
+  check('and the schedule is redrawn all the same', (packed.chaos?.nextDropIn ?? 0) >= 1);
+
+  // --- the map mask ---
+  // A hole is empty too, so an unguarded scan would happily drop a power-up
+  // into one: invisible, since nothing draws a hole, and uncollectable, since
+  // every move into it is refused. Read off what actually landed rather than
+  // off what is still sitting there — a chain may well have eaten it since.
+  let offMap = '';
+  let landed = 0;
+  for (const shape of MAP_SHAPES.filter((s) => s.id !== 'square')) {
+    const deps: MoveDeps = { rand: seeded(97), chaos: { every: 1, force: null } };
+    const game = opened(4, shape.id, true, deps);
+    for (let i = 0; i < 30 && game.phase === 'playing'; i++) {
+      const seat = game.currentTurn;
+      const at = quietMove(game, seat);
+      const out = applyMove(game, seat, at.r, at.c, deps);
+      if (!out.drop) continue;
+      landed++;
+      if (!isPlayable(game.shapeId, game.size, out.drop.r, out.drop.c)) {
+        offMap = `${shape.id} (${out.drop.r},${out.drop.c})`;
+      }
+    }
+  }
+  check(
+    'no drop ever lands in a hole, on any shape',
+    offMap === '' && landed > 0,
+    offMap || `over ${landed} drops on every non-square map`,
+  );
+
+  // --- the six ---
+  // The same opening throughout: a three-dot circle tapped to four, bursting
+  // into the four squares around it, with the drop sitting on one of them and
+  // two enemy circles far enough away to keep the game alive.
+  const setUp = (kind: PowerUpKind, enemyDots = 2) => {
+    const game = board();
+    put(game, 2, 2, 0, 3);
+    put(game, 4, 4, 1, enemyDots);
+    put(game, 4, 0, 1, enemyDots);
+    game.grid[2][3].power = kind;
+    return game;
+  };
+  const fired = (game: GameState) =>
+    (applyMove(game, 0, 2, 2, { rand: scripted([]) }).steps ?? [])
+      .filter((s) => s.effect)
+      .map((s) => s.effect!.kind);
+
+  const over = setUp('overload');
+  const overSteps = applyMove(over, 0, 2, 2, { rand: scripted([]) }).steps!;
+  check(
+    'overload takes its square to four and bursts it',
+    overSteps.length === 3 &&
+      overSteps[1].effect?.kind === 'overload' &&
+      over.grid[2][3].owner === null &&
+      over.grid[2][4].owner === 0,
+  );
+  check(
+    'and the effect is a beat of its own, not a wave',
+    overSteps[1].exploded.length === 0 && overSteps[1].updates.length > 0,
+  );
+
+  const shock = setUp('shockwave');
+  check('shockwave fires', fired(shock).join() === 'shockwave');
+  check(
+    'and throws a dot into each diagonal, which nothing else on this board reaches',
+    shock.grid[1][4].owner === 0 &&
+      shock.grid[3][4].owner === 0 &&
+      shock.grid[1][4].dots === 1 &&
+      shock.grid[3][2].owner === 0,
+  );
+
+  const mutiny = setUp('mutiny');
+  put(mutiny, 4, 4, 1, 3);
+  check('mutiny fires', fired(mutiny).join() === 'mutiny');
+  check(
+    'and the biggest enemy circle changes hands, dots intact',
+    mutiny.grid[4][4].owner === 0 && mutiny.grid[4][4].dots === 3 && mutiny.grid[4][0].owner === 1,
+  );
+
+  const wild = setUp('wildfire');
+  check('wildfire fires', fired(wild).join() === 'wildfire');
+  check(
+    'and every empty neighbour becomes a circle of the collector',
+    wild.grid[1][3].owner === 0 &&
+      wild.grid[3][3].owner === 0 &&
+      wild.grid[2][4].owner === 0 &&
+      wild.grid[1][3].dots === 1,
+  );
+
+  const crater = setUp('crater');
+  check('crater fires', fired(crater).join() === 'crater');
+  check(
+    'and wipes its square and the four around it, the collector included',
+    [
+      crater.grid[2][3],
+      crater.grid[1][3],
+      crater.grid[3][3],
+      crater.grid[2][4],
+      crater.grid[2][2],
+    ].every((cell) => cell.owner === null && cell.dots === 0),
+  );
+
+  const quake = setUp('quake', 3);
+  check('quake fires', fired(quake).join() === 'quake');
+  check(
+    'and takes a dot off every circle on the board, the collector included',
+    quake.grid[4][4].dots === 2 && quake.grid[4][0].dots === 2 && quake.grid[1][2].owner === null,
+  );
+
+  // --- effects reaching into the wave that is queued behind them ---
+  const dropped = board();
+  put(dropped, 2, 2, 0, 3);
+  put(dropped, 1, 2, 0, 3); // carried to four by the wave, so it is queued
+  put(dropped, 4, 4, 1, 3);
+  put(dropped, 4, 0, 1, 3);
+  dropped.grid[2][3].power = 'quake';
+  const quakeSteps = applyMove(dropped, 0, 2, 2, { rand: scripted([]) }).steps!;
+  check(
+    'a quake that drops a queued circle below four calls that burst off',
+    quakeSteps.length === 2 && dropped.grid[1][2].dots === 3 && dropped.grid[1][2].owner === 0,
+    `${quakeSteps.length} step(s)`,
+  );
+
+  // Drop chaining, and a crater taking a queued burst out with the square.
+  // Wildfire plants a circle onto a second drop, which fires; that one is an
+  // overload, which queues its own square; and the crater behind it wipes that
+  // very square — so the burst it queued must not go off.
+  const chained = board();
+  put(chained, 2, 2, 0, 3);
+  put(chained, 4, 4, 1, 3);
+  put(chained, 4, 0, 1, 3);
+  chained.grid[1][2].power = 'wildfire';
+  chained.grid[2][3].power = 'overload';
+  chained.grid[1][3].power = 'crater';
+  const chainOut = applyMove(chained, 0, 2, 2, { rand: scripted([]) });
+  const chainSteps = chainOut.steps!;
+  check(
+    'a drop planted on by an effect is collected and fires too',
+    chainSteps.filter((s) => s.effect).map((s) => s.effect!.kind).join() ===
+      'wildfire,overload,crater',
+    chainSteps.map((s) => s.effect?.kind ?? 'wave').join(', '),
+  );
+  check(
+    'and a crater takes the burst queued on the square it wipes out with it',
+    chainSteps.length === 4 && chained.grid[2][3].owner === null,
+    `${chainSteps.length} step(s)`,
+  );
+  check(
+    'each firing gets its own callout on the mover, at its own beat',
+    (chainOut.callouts ?? []).filter((co) => co.kind === 'overload').length === 1 &&
+      (chainOut.callouts ?? []).every((co) => co.seat === 0),
+  );
+
+  // --- a power-up ending the game, either way round ---
+  const wipedOut = setUp('quake', 1);
+  // One circle of the collector's deep enough to survive it, so what this
+  // measures is the other player going out rather than everybody going at once.
+  put(wipedOut, 0, 0, 0, 2);
+  applyMove(wipedOut, 0, 2, 2, { rand: scripted([]) });
+  check(
+    'a quake that empties the last of a player knocks them out',
+    wipedOut.players[1].status === 'eliminated' && wipedOut.phase === 'ended',
+  );
+  check('and it stands even though nobody played into them', wipedOut.winner === 0);
+
+  // Everything the collector holds is one dot deep — the four circles their own
+  // burst just delivered — so their own quake takes the game off them.
+  const ownGoal = setUp('quake', 3);
+  applyMove(ownGoal, 0, 2, 2, { rand: scripted([]) });
+  check(
+    'and a quake can knock out the very player who collected it',
+    ownGoal.players[0].status === 'eliminated' && ownGoal.winner === 1,
+    `${ownGoal.players.map((p) => p.status).join('/')}, winner ${ownGoal.winner}`,
+  );
+
+  // --- what the board and the clock are held over ---
+  check(
+    'a firing power-up is charged to the hold as a beat of its own',
+    moveShowMs(3, 2) === moveShowMs(3) + 2 * EFFECT_MS,
+    `${moveShowMs(3, 2)}ms against ${moveShowMs(3)}ms of waves`,
+  );
+  check('and a move with no effects is held for exactly as long as it always was', moveShowMs(4) === moveShowMs(4, 0));
+}
+
 async function main() {
   placementRuleChecks();
+  chaosRuleChecks();
 
   const alice = io(URL);
   const bob = io(URL);
@@ -382,6 +715,7 @@ async function main() {
   opener.disconnect();
   back.disconnect();
 
+  await chaosRoomChecks();
   await lobbyHoldChecks();
   await clockChecks();
   await freePassChecks();
@@ -392,6 +726,79 @@ async function main() {
 
   console.log(failures === 0 ? '\nE2E PASSED' : `\n${failures} FAILURES`);
   process.exit(failures === 0 ? 0 : 1);
+}
+
+/**
+ * The chaos toggle as a room setting: whose it is to set, when it may be set,
+ * and that a board dealt with it on actually sprouts drops once play begins.
+ * The rules the drops then follow are covered on boards above, where the
+ * randomness can be stubbed.
+ */
+async function chaosRoomChecks() {
+  console.log('\n  ..  chaos mode as a room setting');
+  const host = io(URL);
+  const made = await emitAck(host, 'room:create', { name: 'Havoc' });
+  const code: string = made.code;
+  const guest = io(URL);
+  const guestJoin = await emitAck(guest, 'room:join', { code, name: 'Calm' });
+  check('a room starts with chaos off', made.room.chaos === false);
+
+  const refused = await emitAck(guest, 'room:chaos', { on: true });
+  check('a player cannot turn chaos mode on', !refused.ok, refused.error ?? '');
+
+  const seen = waitFor(guest, 'room:update', (v) => v.chaos === true);
+  check('the host turns it on', (await emitAck(host, 'room:chaos', { on: true })).ok);
+  await seen;
+  check('and everybody in the lobby is told, not just the host', true);
+
+  const startedP = Promise.all([waitFor(host, 'game:started'), waitFor(guest, 'game:started')]);
+  check('a chaos game starts', (await emitAck(host, 'game:start')).ok);
+  const [gs] = await startedP;
+  check('the board is dealt carrying the mode', gs.game.chaos !== null);
+  const late = await emitAck(host, 'room:chaos', { on: false });
+  check('and it cannot be switched once the game is under way', !late.ok, late.error ?? '');
+
+  const { socks } = seating(gs.game, [
+    { sock: host, playerId: made.playerId, token: made.token },
+    { sock: guest, playerId: guestJoin.playerId, token: guestJoin.token },
+  ]);
+  await drawOver();
+
+  // Nothing may appear while the openings are going down, and a lap is at most
+  // two moves with two seats — so the first is always down inside four.
+  let game = gs.game;
+  let announced = 0;
+  let duringPlacement = 0;
+  let mismatched = '';
+  for (let i = 0; i < 6; i++) {
+    const seat: number = game.currentTurn;
+    const placing = game.phase === 'placement';
+    const upd = waitFor(host, 'game:update', (u) => u.reason === 'move');
+    await emitAck(socks[seat], 'game:move', quietMove(game, seat));
+    const done = await upd;
+    await boardFree(done);
+    game = done.game;
+    const drop = done.move.drop;
+    if (drop) {
+      announced++;
+      // The square it names has to be the square the board it arrived with
+      // actually carries a marker on, or the two would be telling different
+      // stories about the same move.
+      if (game.grid[drop.r][drop.c].power !== drop.power) {
+        mismatched = `(${drop.r},${drop.c})`;
+      }
+    }
+    if (placing && game.grid.flat().some((cell: any) => cell.power)) duringPlacement++;
+  }
+  check('no drop lands while the openings are going down', duringPlacement === 0);
+  check('and once play is under way they do', announced > 0, `${announced} over the run`);
+  check(
+    'each one riding out on the move that produced it, on the square it landed on',
+    mismatched === '',
+    mismatched ? `the board says otherwise at ${mismatched}` : '',
+  );
+
+  for (const s of [host, guest]) s.disconnect();
 }
 
 /**
