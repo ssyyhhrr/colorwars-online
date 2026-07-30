@@ -26,17 +26,20 @@ import StartReveal from './StartReveal';
  * server's about what the time is: the same wait has to read the same at every
  * seat, and a table only ever contains one clock that is right.
  */
-function Countdown({ remaining }: { remaining: number }) {
+function Countdown({ remaining, since }: { remaining: number; since?: number }) {
   const [left, setLeft] = useState(remaining);
 
   useEffect(() => {
-    // This effect runs on arrival, so now is when what arrived was true.
-    const arrived = Date.now();
+    // When what arrived was true. Usually the moment this mounts, because that
+    // is the moment it arrived — but a readout that is deliberately kept off
+    // the screen for a while after its payload landed has to say so, or it
+    // starts its whole wait again from whenever it was finally allowed to draw.
+    const arrived = since ?? Date.now();
     const tick = () => setLeft(Math.max(0, remaining - (Date.now() - arrived)));
     tick();
     const t = setInterval(tick, 250);
     return () => clearInterval(t);
-  }, [remaining]);
+  }, [remaining, since]);
 
   const secs = Math.ceil(left / 1000);
   return <span className={`timer${secs <= 10 ? ' low' : ''}`}>{secs}s</span>;
@@ -306,6 +309,24 @@ export default function Game({
   }, [tournament?.round, tournament?.decider]);
 
   /**
+   * When the leaderboard's countdown was handed to us. `nextIn` is a duration
+   * from the moment the server sent it, and the server starts it at the moment
+   * the board comes free — but the overlay that shows it is held back until the
+   * cascade which decided the round has finished playing out, which is that same
+   * moment or later. A countdown that started when the overlay drew would
+   * therefore begin a whole animation's length late: it would read eighteen
+   * seconds with twelve to go, and still be counting while the next board dealt
+   * over the top of it.
+   *
+   * So it is stamped here, on the render the value actually arrived on, which
+   * happens whether or not anything is showing it yet.
+   */
+  const [nextInAt, setNextInAt] = useState(() => Date.now());
+  useEffect(() => {
+    setNextInAt(Date.now());
+  }, [tournament?.nextIn]);
+
+  /**
    * Round 1 has nothing banked to rank anybody by, so a chip shows the medal for
    * its seat's settled place in the round itself: nothing on an untouched board,
    * and then a medal the moment a place is locked in — bronze on the player who
@@ -535,7 +556,7 @@ export default function Game({
               {tournament.nextIn !== null && (
                 <p className="next-round">
                   <span>{tournament.decider ? 'Decider in' : 'Next round in'}</span>
-                  <Countdown remaining={tournament.nextIn} />
+                  <Countdown remaining={tournament.nextIn} since={nextInAt} />
                 </p>
               )}
               {/* The host's skip, not the host's permission: the countdown deals
