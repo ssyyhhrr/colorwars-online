@@ -85,6 +85,14 @@ export interface GameState {
    * where play just was, and a pause does not wipe the mark.
    */
   lastMove: LastMove | null;
+  /**
+   * Who went out, worst first, in groups: everything in one group left at the
+   * same moment and there is no order within it — a chain can empty two players'
+   * last circles in the same pass. Part of the state rather than read off the
+   * move broadcast, so a board picked up part way through knows the finishing
+   * order too; see `placesInRound`.
+   */
+  knockouts: number[][];
 }
 
 export interface CellUpdate {
@@ -166,6 +174,49 @@ export interface LobbyPlayer {
   streak: number;
 }
 
+/** One row of a cup's standings. */
+export interface TournamentStanding {
+  playerId: string;
+  name: string;
+  color: number;
+  /** Points banked over completed rounds. */
+  points: number;
+  /** What the round just finished added, or null before any round has. */
+  gained: number | null;
+  /**
+   * 1-based place among entrants still in contention, shared on equal points.
+   * 0 for an entrant who has left — their points stand, but the place does not.
+   */
+  place: number;
+  /** They have left the cup: points frozen, not eligible to win it. */
+  gone: boolean;
+}
+
+export interface TournamentView {
+  /** How many rounds the host chose. */
+  rounds: number;
+  /** 1-based. Stays at `rounds` once the last round has been dealt. */
+  round: number;
+  /** A sudden-death decider for the cup is being played or is about to be. */
+  decider: boolean;
+  /** The cup is over and the final leaderboard is what is on screen. */
+  finished: boolean;
+  /**
+   * Every entrant, best first, including any who have left. Updated only when a
+   * round finishes — which is what makes the chips' medals frozen for the length
+   * of a round for free.
+   */
+  standings: TournamentStanding[];
+  /** Who took the cup. Empty until it is over; more than one only if a decider produced nobody. */
+  championIds: string[];
+  /**
+   * How long until the next round deals itself, from the moment this was sent, or
+   * null when nothing is counting. A length of time rather than a moment, for the
+   * same reason `PauseInfo.remaining` and `ClockState` are — see those.
+   */
+  nextIn: number | null;
+}
+
 export interface RoomView {
   code: string;
   hostId: string;
@@ -183,6 +234,10 @@ export interface RoomView {
    * appears. Never null — there is always a shape, and Square is one of them.
    */
   mapShapeId: string;
+  /** The host's choice of cup length, or null for single games. Set in the lobby. */
+  tournamentRounds: number | null;
+  /** The cup in progress, or null when the room is playing single games. */
+  tournament: TournamentView | null;
   /**
    * How many people are watching without a seat. Everyone is sent the same
    * number and it counts whoever is reading it, so two people in the same room

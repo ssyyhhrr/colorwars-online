@@ -1,6 +1,7 @@
 import { PLAYER_COLORS, colorFor } from '../../../shared/colors';
 import { MAP_SHAPES, mapShapeLabel, playableMask } from '../../../shared/mapShapes';
 import { TIME_CONTROLS, timeControlLabel } from '../../../shared/timeControls';
+import { TOURNAMENT_ROUNDS, tournamentLabel } from '../../../shared/tournament';
 import type { RoomView } from '../../../shared/types';
 import { roomLink } from '../App';
 import { copyText } from '../clipboard';
@@ -43,6 +44,7 @@ export default function Lobby({
   onKick,
   onColor,
   onTimeControl,
+  onTournament,
   onMapShape,
   onLeave,
   onToast,
@@ -53,6 +55,7 @@ export default function Lobby({
   onKick: (id: string) => void;
   onColor: (color: number) => void;
   onTimeControl: (id: string | null) => void;
+  onTournament: (rounds: number | null) => void;
   onMapShape: (id: string) => void;
   onLeave: () => void;
   onToast: (msg: string) => void;
@@ -195,6 +198,34 @@ export default function Lobby({
           /* Not theirs to set, but very much theirs to know: walking into a
              three-minute game expecting to think it over is a nasty surprise. */
           <p className="time-set">{timeControlLabel(room.timeControlId)}</p>
+        )}
+      </div>
+
+      <div className="time-pick">
+        <p className="pick-label" id="cup-pick-label">
+          Tournament
+        </p>
+        {isHost ? (
+          <div className="time-row cup-row" role="group" aria-labelledby="cup-pick-label">
+            {/* A single game heads the row rather than sitting off on its own:
+                it is one of the settings, not the absence of the setting —
+                exactly as "No clock" is. */}
+            {[null, ...TOURNAMENT_ROUNDS].map((rounds) => (
+              <button
+                key={rounds ?? 'single'}
+                type="button"
+                aria-pressed={room.tournamentRounds === rounds}
+                className={`time-opt${room.tournamentRounds === rounds ? ' picked' : ''}`}
+                onClick={() => onTournament(rounds)}
+              >
+                {tournamentLabel(rounds)}
+              </button>
+            ))}
+          </div>
+        ) : (
+          /* Not theirs to set, but theirs to know: sitting down to one game and
+             finding yourself in a cup of seven is a nasty surprise. */
+          <p className="time-set">{tournamentLabel(room.tournamentRounds)}</p>
         )}
       </div>
 

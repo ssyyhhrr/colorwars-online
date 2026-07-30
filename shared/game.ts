@@ -96,6 +96,8 @@ export function createGame(
     // about time, they only carry it from seat to seat.
     clock: null,
     lastMove: null,
+    // Nobody has gone out yet, so there is no finishing order to speak of.
+    knockouts: [],
   };
 }
 
@@ -441,9 +443,16 @@ function advancePlacement(state: GameState): void {
     }
   }
   state.phase = 'playing';
-  for (const p of state.players) {
-    if (p.status === 'active' && !p.hasPlaced) p.status = 'eliminated';
-  }
+  // Only reachable when somebody abandoned during placement, but it is a real
+  // path out of the game and must not leave a seat with no finishing place.
+  const out: number[] = [];
+  state.players.forEach((p, i) => {
+    if (p.status === 'active' && !p.hasPlaced) {
+      p.status = 'eliminated';
+      out.push(i);
+    }
+  });
+  if (out.length) state.knockouts.push(out);
   // Carrying on round the table hands play back to whoever placed first.
   advanceTurn(state);
   checkWinner(state);
@@ -474,9 +483,16 @@ export function cellCounts(state: GameState): number[] {
 export function updateEliminations(state: GameState): void {
   if (state.phase === 'playing') {
     const counts = cellCounts(state);
+    const out: number[] = [];
     state.players.forEach((p, i) => {
-      if (p.status === 'active' && p.hasPlaced && counts[i] === 0) p.status = 'eliminated';
+      if (p.status === 'active' && p.hasPlaced && counts[i] === 0) {
+        p.status = 'eliminated';
+        out.push(i);
+      }
     });
+    // One group, not one per seat: everything here went at the same moment, and
+    // the order this loop happened to visit the seats in is not an order.
+    if (out.length) state.knockouts.push(out);
   }
   checkWinner(state);
 }
@@ -498,6 +514,11 @@ export function abandonPlayer(state: GameState, playerIndex: number): void {
   const p = state.players[playerIndex];
   if (!p || p.status !== 'active' || state.phase === 'ended') return;
   p.status = 'abandoned';
+  // Placed where they stood, the moment they went: a player who walks out with
+  // three still standing genuinely did outlast the two already gone. Its own
+  // single-seat group, before anything else this call may knock out — the
+  // abandoner went first.
+  state.knockouts.push([playerIndex]);
   if (state.currentTurn === playerIndex) {
     if (state.phase === 'placement') {
       advancePlacement(state);
@@ -521,6 +542,13 @@ export function restorePlayer(state: GameState, playerIndex: number): boolean {
   // one now, so an "active" seat here would be one nobody can ever move for.
   if (state.phase === 'playing' && !p.hasPlaced) return false;
   p.status = 'active';
+  // They are back in it, so they have no finishing place any more. Only ever
+  // reverses an abandonment, and an abandonment is always its own single-seat
+  // group, so taking the seat out and dropping any group left empty restores
+  // the order exactly as it was.
+  state.knockouts = state.knockouts
+    .map((group) => group.filter((seat) => seat !== playerIndex))
+    .filter((group) => group.length > 0);
   updateEliminations(state);
   return true;
 }

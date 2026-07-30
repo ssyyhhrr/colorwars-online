@@ -12,6 +12,12 @@ import {
 } from '../shared/game';
 import { timeControlById } from '../shared/timeControls';
 import { DEFAULT_SHAPE_ID, mapShapeById } from '../shared/mapShapes';
+import {
+  ROUND_INTERVAL_MS,
+  isRoundCount,
+  placesInRound,
+  pointsForPlace,
+} from '../shared/tournament';
 import { REVEAL_TOTAL_MS, moveShowMs } from '../shared/timing';
 import type { RoomFacts } from './preview';
 import type {
@@ -21,6 +27,8 @@ import type {
   PauseInfo,
   RoomView,
   TimeControl,
+  TournamentStanding,
+  TournamentView,
 } from '../shared/types';
 
 const RECONNECT_MS = 60_000;
@@ -92,6 +100,38 @@ interface RoomPlayer {
   streak: number;
 }
 
+/**
+ * A cup in progress: several rounds played on the same table, paying points by
+ * finishing place, banking exactly one win and one streak against whoever takes
+ * it. Lives for the length of the cup and goes with the return to the lobby.
+ */
+interface Tournament {
+  rounds: number;
+  /** 1-based. Held at `rounds` for a decider, which is outside the count. */
+  round: number;
+  /**
+   * Everyone dealt into round 1, in join order, with the name and colour they had
+   * then. Held here rather than read off `room.players` because a row has to stay
+   * drawable after its player has left the room.
+   */
+  entrants: { id: string; name: string; color: number }[];
+  /** Points banked over completed rounds, by player id. */
+  points: Map<string, number>;
+  /** What the round just finished added, by player id. Empty before round 1 ends. */
+  gained: Map<string, number>;
+  /** Struck out for good: points frozen, not eligible to win the cup. */
+  gone: Set<string>;
+  /** A sudden-death decider is being played or is about to be dealt. */
+  decider: boolean;
+  /** The cup is over; the final leaderboard is up. */
+  finished: boolean;
+  championIds: string[];
+  /** Deals the next round when the leaderboard's countdown runs out. */
+  timer: NodeJS.Timeout | null;
+  /** When that fires, so `nextIn` can be sent as a length of time. */
+  deadline: number | null;
+}
+
 interface Room {
   code: string;
   hostId: string;
@@ -116,6 +156,14 @@ interface Room {
    * the donut goes on playing the donut without being asked again.
    */
   mapShapeId: string;
+  /**
+   * The host's choice of cup length, or null for single games. Lobby only, and
+   * kept between cups the same way `timeControl` and `mapShapeId` are: a table
+   * that has settled on five rounds plays five rounds again without being asked.
+   */
+  tournamentRounds: number | null;
+  /** The cup in progress, or null between cups. */
+  tournament: Tournament | null;
   /**
    * When the running clock last started counting. Never sent: the wire carries
    * how much is left instead, so nothing depends on the two ends agreeing what
@@ -209,6 +257,68 @@ function cleanName(raw: unknown, fallback: string): string {
   return name || fallback;
 }
 
+/** The entrants still in contention for the cup: everyone not struck out. */
+function eligibleEntrants(t: Tournament): { id: string; name: string; color: number }[] {
+  return t.entrants.filter((e) => !t.gone.has(e.id));
+}
+
+/**
+ * The eligible entrants tied on the most points — one of them on an ordinary
+ * cup, more than one when the table finishes level and a decider is owed.
+ */
+function leadersOf(t: Tournament): { id: string; name: string; color: number }[] {
+  const eligible = eligibleEntrants(t);
+  if (!eligible.length) return [];
+  const best = Math.max(...eligible.map((e) => t.points.get(e.id) ?? 0));
+  return eligible.filter((e) => (t.points.get(e.id) ?? 0) === best);
+}
+
+/**
+ * The standings as they go on the wire: best first, everybody who ever entered
+ * included, and places worked out over the entrants still in contention only —
+ * a departed row keeps its points, so the table still explains itself, but not
+ * a place, because it is not racing anybody any more.
+ */
+function tournamentView(room: Room): TournamentView | null {
+  const t = room.tournament;
+  if (!t) return null;
+  const standings: TournamentStanding[] = t.entrants.map((e) => ({
+    playerId: e.id,
+    name: e.name,
+    color: e.color,
+    points: t.points.get(e.id) ?? 0,
+    gained: t.gained.has(e.id) ? t.gained.get(e.id)! : null,
+    place: 0,
+    gone: t.gone.has(e.id),
+  }));
+  standings.sort((a, b) => b.points - a.points);
+  // Shared on equal points, and the place after a tie skips the seats the tie
+  // used up — two players level on 5 are both 1st and the next one is 3rd.
+  let place = 0;
+  let seen = 0;
+  let atPoints: number | null = null;
+  for (const row of standings) {
+    if (row.gone) continue;
+    seen += 1;
+    if (atPoints === null || row.points !== atPoints) {
+      place = seen;
+      atPoints = row.points;
+    }
+    row.place = place;
+  }
+  return {
+    rounds: t.rounds,
+    round: t.round,
+    decider: t.decider,
+    finished: t.finished,
+    standings,
+    championIds: [...t.championIds],
+    // How long is left of it, measured from now — never the moment it lands, for
+    // the same reason a seat's clock is shipped that way.
+    nextIn: t.deadline === null ? null : Math.max(0, t.deadline - Date.now()),
+  };
+}
+
 function roomView(room: Room): RoomView {
   return {
     code: room.code,
@@ -224,6 +334,8 @@ function roomView(room: Room): RoomView {
     })),
     timeControlId: room.timeControl?.id ?? null,
     mapShapeId: room.mapShapeId,
+    tournamentRounds: room.tournamentRounds,
+    tournament: tournamentView(room),
     spectators: room.watchers.size,
   };
 }
@@ -302,6 +414,12 @@ export function registerHandlers(io: Server, socket: Socket): void {
     const game = room.game;
     if (!game || game.phase !== 'ended' || room.resultRecorded) return;
     room.resultRecorded = true;
+    // A round of a cup banks nothing on its own: it pays points, and the win and
+    // the streak are settled once, over the whole cup.
+    if (room.tournament) {
+      recordRound(room, room.tournament, game);
+      return;
+    }
     // Everybody dropped and nobody took it — still a game none of them won, so
     // it breaks every streak going even though it banks no win.
     const seated = game.winner === null ? null : game.players[game.winner];
@@ -318,6 +436,185 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // during a game — without this the new total does not exist on any client
     // until the host takes everyone back to the lobby. Sent even when nobody
     // won: the streaks that just went to zero are a change like any other.
+    broadcastRoom(room);
+  }
+
+  /** Nothing is counting the leaderboard down any more. */
+  function clearRoundTimer(room: Room): void {
+    const t = room.tournament;
+    if (!t) return;
+    if (t.timer) clearTimeout(t.timer);
+    t.timer = null;
+    t.deadline = null;
+  }
+
+  /**
+   * The leaderboard is up and the next board deals itself when it runs out.
+   * Deliberately not host-gated: a cup must not stall because the host walked
+   * away mid-round. `game:nextRound` is a way of skipping this wait, not a
+   * second way of starting one.
+   */
+  function armRoundTimer(room: Room): void {
+    const t = room.tournament;
+    if (!t) return;
+    clearRoundTimer(room);
+    t.deadline = Date.now() + ROUND_INTERVAL_MS;
+    t.timer = setTimeout(() => {
+      // The room may have been torn down while the leaderboard was up.
+      if (rooms.get(room.code) === room) nextRound(room);
+    }, ROUND_INTERVAL_MS);
+  }
+
+  /**
+   * The cup is over. Exactly what a single game's result does, done once for the
+   * whole cup: the champion takes a win and a streak, and everybody else's
+   * streak goes to zero.
+   *
+   * More than one champion only from a decider that produced nobody — every
+   * player in it walked out — in which case the tie stands and each of them
+   * takes a trophy.
+   */
+  function finishCup(room: Room, champions?: string[]): void {
+    const t = room.tournament;
+    if (!t) return;
+    clearRoundTimer(room);
+    t.finished = true;
+    t.championIds = champions ?? leadersOf(t).map((e) => e.id);
+    const took = new Set(t.championIds);
+    for (const p of room.players) {
+      if (took.has(p.id)) {
+        p.wins += 1;
+        p.streak += 1;
+      } else {
+        p.streak = 0;
+      }
+    }
+  }
+
+  /**
+   * A round of a cup has been decided: pay it out, then either count the
+   * leaderboard down to the next board, deal a decider, or end the cup.
+   */
+  function recordRound(room: Room, t: Tournament, game: GameState): void {
+    const places = placesInRound(game);
+    if (t.decider) {
+      // A decider settles the cup and the one trophy, nothing else. Paying it
+      // out would break the tie numerically and the final table would stop
+      // saying they ever finished level.
+      t.gained = new Map();
+    } else {
+      const gained = new Map<string, number>();
+      game.players.forEach((p, seat) => gained.set(p.id, pointsForPlace(places[seat])));
+      for (const [id, points] of gained) t.points.set(id, (t.points.get(id) ?? 0) + points);
+      // Only the seats that were dealt into this round, so an entrant who was
+      // not in it shows no figure rather than a nought they never played for.
+      t.gained = gained;
+    }
+
+    if (t.decider) {
+      const seated = game.winner === null ? null : game.players[game.winner];
+      // Nobody survived it: the tie it was called to settle simply stands.
+      finishCup(room, seated ? [seated.id] : leadersOf(t).map((e) => e.id));
+    } else if (t.round < t.rounds && eligibleEntrants(t).length >= MIN_PLAYERS) {
+      armRoundTimer(room);
+    } else {
+      const leaders = leadersOf(t);
+      // Level at the top of the final table, with enough of them left to play
+      // it out: sudden death, for the cup only.
+      if (leaders.length > 1) {
+        t.decider = true;
+        armRoundTimer(room);
+      } else {
+        finishCup(room);
+      }
+    }
+    // The leaderboard, the medals and the banked trophy all ride in on this.
+    broadcastRoom(room);
+  }
+
+  /**
+   * Deal a board to these players. Shared by the host's Start and by the round
+   * timer: everything a fresh board needs is the same either way, and it is not
+   * a short list.
+   */
+  function dealRound(room: Room, field: RoomPlayer[]): void {
+    // Nobody is being waited for on a board that no longer exists — a grace
+    // period left running here would open the next round already paused.
+    clearDisconnects(room);
+    // Everyone gets their one pause back, and anyone the last round finished
+    // with starts this one on the same terms as everybody else.
+    for (const p of room.players) {
+      p.paused = false;
+      p.forfeited = false;
+    }
+    room.resultRecorded = false;
+    // Shuffled, so the turn order is drawn rather than inherited from who
+    // happened to arrive first — and seat 0 opens, so the draw decides the
+    // opening move too. `room.players` itself is left alone: it is join order,
+    // and `reassignHost` hands the room on down it.
+    room.game = createGame(
+      shuffled(field).map((p) => ({ id: p.id, name: p.name, color: p.color })),
+      // Every board this room deals is cut to the shape the room settled on,
+      // this round and any after it.
+      { shapeId: room.mapShapeId },
+    );
+    if (room.timeControl) {
+      room.game.clock = {
+        remaining: room.game.players.map(() => room.timeControl!.initialMs),
+        running: null,
+        startsIn: 0,
+      };
+    }
+    // Everyone is about to watch the wheel decide who opens, and no board is
+    // playable until it lands. Whoever it lands on should not be paying for it.
+    room.clockHeldUntil = Date.now() + REVEAL_TOTAL_MS;
+    // Before the snapshot goes out, so it says who has the clock and how long
+    // they have before it starts — nobody has to be told again when it does.
+    syncClock(room);
+    const started: GameStarted = {
+      game: room.game,
+      pauses: [],
+      hostId: room.hostId,
+      // 0 to 1, from the same source as the shuffle. 2^30 buckets is far more
+      // resolution than a wheel a few hundred pixels across can show.
+      spin: randomInt(2 ** 30) / 2 ** 30,
+    };
+    io.to(room.code).emit('game:started', started);
+  }
+
+  /**
+   * The leaderboard's countdown has run out, or the host has skipped it: strike
+   * out anyone who has not come back, then deal the next board — or, if the
+   * field has collapsed, end the cup where it stands rather than throwing away
+   * the rounds already played.
+   */
+  function nextRound(room: Room): void {
+    const t = room.tournament;
+    if (!t || t.finished) return;
+    clearRoundTimer(room);
+    // A connection that merely dropped is given until the next board is dealt to
+    // come back, which is what lets a refresh survive a leaderboard. Past that
+    // it is a departure like any other.
+    for (const e of t.entrants) {
+      const held = room.players.find((p) => p.id === e.id);
+      if (!held || held.socketId === null) t.gone.add(e.id);
+    }
+    room.players = room.players.filter((p) => p.socketId !== null);
+    reassignHost(room);
+    // A decider is dealt to the tied leaders and nobody else; an ordinary round
+    // to everyone still in contention and still here.
+    const field = (t.decider ? leadersOf(t) : eligibleEntrants(t))
+      .map((e) => room.players.find((p) => p.id === e.id))
+      .filter((p): p is RoomPlayer => p !== undefined);
+    if (field.length < MIN_PLAYERS) {
+      finishCup(room);
+      broadcastRoom(room);
+      scheduleEmptyCheck(room);
+      return;
+    }
+    // A decider sits outside the count, so it does not advance it.
+    if (!t.decider) t.round += 1;
+    dealRound(room, field);
     broadcastRoom(room);
   }
 
@@ -349,6 +646,9 @@ export function registerHandlers(io: Server, socket: Socket): void {
     if (room.emptyTimer) clearTimeout(room.emptyTimer);
     if (room.clockTimer) clearTimeout(room.clockTimer);
     room.clockTimer = null;
+    // The leaderboard's countdown outlives its own room otherwise, and deals a
+    // round into one that has been cleared away.
+    clearRoundTimer(room);
     room.watchers.clear();
     rooms.delete(room.code);
     /**
@@ -556,6 +856,8 @@ export function registerHandlers(io: Server, socket: Socket): void {
       emptyTimer: null,
       timeControl: null,
       mapShapeId: DEFAULT_SHAPE_ID,
+      tournamentRounds: null,
+      tournament: null,
       clockSince: null,
       clockTimer: null,
       clockHeldUntil: 0,
@@ -795,6 +1097,26 @@ export function registerHandlers(io: Server, socket: Socket): void {
     reply({ ok: true });
   });
 
+  // The host setting the cup length. Lobby only, like the clock and the map:
+  // turning a game already under way into a round of something would rewrite
+  // what everybody sat down to play.
+  socket.on('room:tournament', (payload, cb) => {
+    const reply = typeof cb === 'function' ? cb : () => {};
+    const room = currentRoom();
+    if (!room) return reply({ ok: false, error: 'Not in a room' });
+    if (currentPlayerId() !== room.hostId) {
+      return reply({ ok: false, error: 'Only the host can set the tournament' });
+    }
+    if (room.status !== 'lobby') return reply({ ok: false, error: 'The game has already started' });
+    const rounds = payload?.rounds ?? null;
+    if (rounds !== null && !isRoundCount(rounds)) {
+      return reply({ ok: false, error: 'No such tournament length' });
+    }
+    room.tournamentRounds = rounds;
+    broadcastRoom(room);
+    reply({ ok: true });
+  });
+
   socket.on('game:start', (cb) => {
     const room = currentRoom();
     const reply = typeof cb === 'function' ? cb : () => {};
@@ -806,52 +1128,48 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // everyone dealt in is present, and no turn can land on an empty chair.
     if (room.players.length < MIN_PLAYERS) return reply({ ok: false, error: 'Need at least 2 players' });
     room.status = 'ingame';
-    // Everyone gets their one pause back for the new game, and anyone the last
-    // one finished with starts this one on the same terms as everybody else.
-    // Being out of a game is only ever out of that game — and a player timed
-    // out of the last one is still sitting right here, so this is not something
-    // leaving the room takes care of on its own.
-    for (const p of room.players) {
-      p.paused = false;
-      p.forfeited = false;
-    }
+    // A cup, if the host asked for one. Everybody in the room at the moment the
+    // first board is dealt is an entrant, and nobody joins one part way through.
     // Deliberately not `wins` or `streak`: those are the things that carry
     // between games in a room, and `recordResult` is the only place either is
-    // ever written. This is only the flag saying this game's result is still
-    // open.
-    room.resultRecorded = false;
-    // Shuffled, so the turn order is drawn rather than inherited from who
-    // happened to arrive first — and seat 0 opens, so the draw decides the
-    // opening move too. `room.players` itself is left alone: it is join order,
-    // and `reassignHost` hands the room on down it.
-    room.game = createGame(
-      shuffled(room.players).map((p) => ({ id: p.id, name: p.name, color: p.color })),
-      // Every board this room deals is cut to the shape the room settled on,
-      // this game and any after it.
-      { shapeId: room.mapShapeId },
-    );
-    if (room.timeControl) {
-      room.game.clock = {
-        remaining: room.game.players.map(() => room.timeControl!.initialMs),
-        running: null,
-        startsIn: 0,
-      };
+    // ever written.
+    room.tournament =
+      room.tournamentRounds === null
+        ? null
+        : {
+            rounds: room.tournamentRounds,
+            round: 1,
+            entrants: room.players.map((p) => ({ id: p.id, name: p.name, color: p.color })),
+            points: new Map(room.players.map((p) => [p.id, 0])),
+            gained: new Map(),
+            gone: new Set(),
+            decider: false,
+            finished: false,
+            championIds: [],
+            timer: null,
+            deadline: null,
+          };
+    // Being out of a game is only ever out of that game — and a player timed
+    // out of the last one is still sitting right here, so this is not something
+    // leaving the room takes care of on its own; see `dealRound`.
+    dealRound(room, room.players);
+    reply({ ok: true });
+  });
+
+  /**
+   * The host skipping the wait between rounds. Refused unless a leaderboard is
+   * actually counting down: this is a way of cutting that short, not a second
+   * way of dealing a board.
+   */
+  socket.on('game:nextRound', (cb) => {
+    const reply = typeof cb === 'function' ? cb : () => {};
+    const room = currentRoom();
+    if (!room) return reply({ ok: false, error: 'Not in a room' });
+    if (currentPlayerId() !== room.hostId) {
+      return reply({ ok: false, error: 'Only the host can start the next round' });
     }
-    // Everyone is about to watch the wheel decide who opens, and no board is
-    // playable until it lands. Whoever it lands on should not be paying for it.
-    room.clockHeldUntil = Date.now() + REVEAL_TOTAL_MS;
-    // Before the snapshot goes out, so it says who has the clock and how long
-    // they have before it starts — nobody has to be told again when it does.
-    syncClock(room);
-    const started: GameStarted = {
-      game: room.game,
-      pauses: [],
-      hostId: room.hostId,
-      // 0 to 1, from the same source as the shuffle. 2^30 buckets is far more
-      // resolution than a wheel a few hundred pixels across can show.
-      spin: randomInt(2 ** 30) / 2 ** 30,
-    };
-    io.to(room.code).emit('game:started', started);
+    if (!room.tournament?.timer) return reply({ ok: false, error: 'No round is waiting' });
+    nextRound(room);
     reply({ ok: true });
   });
 
@@ -946,6 +1264,9 @@ export function registerHandlers(io: Server, socket: Socket): void {
       // the abandon takes them out of `room.disconnects`, and this branch with
       // it.
       target.forfeited = true;
+      // Out of the game is out of the cup: struck now rather than at the next
+      // deal, so the leaderboard greys them the moment the host does it.
+      room.tournament?.gone.add(target.id);
       resolveAbandon(room, target.id);
     }
   });
@@ -963,6 +1284,11 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // begin already paused for somebody who is not even in it — refusing every
     // move, with nothing on anyone's screen to say why.
     clearDisconnects(room);
+    // The cup goes with the board. `room.tournamentRounds` deliberately does
+    // not: it is the host's lobby setting, and it should still be selected when
+    // they get back there.
+    clearRoundTimer(room);
+    room.tournament = null;
     room.status = 'lobby';
     room.game = null;
     room.clockHeldUntil = 0;
@@ -975,6 +1301,9 @@ export function registerHandlers(io: Server, socket: Socket): void {
     const room = currentRoom();
     if (!room || currentPlayerId() !== room.hostId) return;
     if (room.status !== 'ingame' || !room.game || room.game.phase !== 'ended') return;
+    // Mid-cup this is the button between two rounds, and it must not be a way
+    // out of a cup somebody is losing. Only the final card offers it.
+    if (room.tournament && !room.tournament.finished) return;
     returnToLobby(room);
   });
 
@@ -996,6 +1325,12 @@ export function registerHandlers(io: Server, socket: Socket): void {
     }
     if (room.status !== 'ingame' || !room.game || room.game.phase !== 'placement') {
       return reply({ ok: false, error: 'The game is already under way' });
+    }
+    // A cup is callable off only while its first round's openings are going
+    // down. After that there are results on the table, and pulling it out from
+    // under everybody would be a way to wipe a cup you are losing.
+    if (room.tournament && room.tournament.round !== 1) {
+      return reply({ ok: false, error: 'The tournament is already under way' });
     }
     // Before the room update, so the toast is already up as the lobby appears.
     // Not to the host: they know what they just did. Broadcast rather than sent
@@ -1046,6 +1381,13 @@ export function registerHandlers(io: Server, socket: Socket): void {
       scheduleEmptyCheck(room);
       return;
     }
+
+    // Walking out of a round is walking out of the cup: their points stand, and
+    // their row stays on the leaderboard greyed, but they cannot win it. Only an
+    // explicit leave — a connection that merely dropped is struck at
+    // `nextRound` if it has not come back by then, which is what lets a refresh
+    // survive a leaderboard.
+    if (explicit && room.tournament) room.tournament.gone.add(playerId);
 
     const game = room.game!;
     const seat = seatOf(game, playerId);

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GREY, colorFor } from '../../../shared/colors';
 import { cellCounts, seatOf } from '../../../shared/game';
+import { placesInRound } from '../../../shared/tournament';
 import type {
   Callout,
   CalloutKind,
@@ -8,6 +9,8 @@ import type {
   GameState,
   LobbyPlayer,
   PauseInfo,
+  TournamentStanding,
+  TournamentView,
 } from '../../../shared/types';
 import type { MoveEvent } from '../App';
 import { RESULT_BEAT_MS, play } from '../sound';
@@ -150,18 +153,57 @@ interface LiveCallout extends Callout {
   id: number;
 }
 
+/** The podium, 1st to 3rd. Indexed by place minus one. */
+const MEDALS = ['🥇', '🥈', '🥉'];
+
+/** The same three, for a screen reader — an emoji alone reads as its own name. */
+const PLACE_NAMES = ['1st place', '2nd place', '3rd place'];
+
+/**
+ * A cup's standings, as they go on the leaderboard between rounds and on the
+ * final card. One component for both: the table is the same table, and the only
+ * thing that changes is what is written above it.
+ *
+ * A departed entrant keeps their row, greyed, with the points they banked — the
+ * standings have to explain themselves, and a round everybody remembers playing
+ * must not vanish from the record. They hold no place and take no medal: their
+ * points stand, but they are not racing anybody any more.
+ */
+function Leaderboard({ standings }: { standings: TournamentStanding[] }) {
+  return (
+    <ol className="leaderboard">
+      {standings.map((s) => (
+        <li key={s.playerId} className={`lb-row${s.gone ? ' gone' : ''}`}>
+          <span className="lb-place">{s.gone ? '—' : s.place}</span>
+          <span className="lb-medal" aria-hidden="true">
+            {!s.gone && s.place >= 1 && s.place <= 3 ? MEDALS[s.place - 1] : ''}
+          </span>
+          <span className="swatch" style={{ backgroundColor: colorFor(s.color).main }} />
+          <span className="player-name">{s.name}</span>
+          {s.gone && <span className="away-note">left</span>}
+          {/* What this round added, beside the total it added to. */}
+          {s.gained !== null && <span className="lb-gain">+{s.gained}</span>}
+          <span className="lb-points">{s.points}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export default function Game({
   game,
   moveEvent,
   playerId,
   hostId,
   roomPlayers,
+  tournament,
   pauses,
   reveal,
   onRevealDone,
   onMove,
   onKick,
   onPlayAgain,
+  onNextRound,
   onLeave,
 }: {
   game: GameState;
@@ -170,6 +212,8 @@ export default function Game({
   hostId: string;
   /** Who is actually connected right now, which the game state does not say. */
   roomPlayers: LobbyPlayer[];
+  /** The cup this board is a round of, or null for a single game. */
+  tournament: TournamentView | null;
   pauses: PauseInfo[];
   /** Non-null while the wheel showing who starts is on screen. */
   reveal: { spin: number } | null;
@@ -177,6 +221,7 @@ export default function Game({
   onMove: (r: number, c: number) => void;
   onKick: (id: string) => void;
   onPlayAgain: () => void;
+  onNextRound: () => void;
   onLeave: () => void;
 }) {
   const myIndex = seatOf(game, playerId);
@@ -232,6 +277,49 @@ export default function Game({
    * no reset effect is needed.
    */
   const [winsAtStart] = useState(() => new Map(roomPlayers.map((p) => [p.id, p.wins])));
+
+  /**
+   * The standings as they stood when this round was dealt, which is what the
+   * chips' medals are read off from round 2 on. The same reasoning as
+   * `winsAtStart` — but `Game` stays mounted from one round to the next, so this
+   * one has to be re-frozen by hand rather than by remounting.
+   *
+   * Keyed on the round rather than on the standings themselves: `standings` is
+   * rewritten the instant a round is decided, which is while the cascade that
+   * decided it is still crossing the board. Re-freezing only when the round
+   * changes is what keeps a chip from naming the round's winner ahead of it.
+   */
+  const [frozen, setFrozen] = useState<TournamentStanding[]>(() => tournament?.standings ?? []);
+  useEffect(() => {
+    setFrozen(tournament?.standings ?? []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tournament?.round, tournament?.decider]);
+
+  /**
+   * Round 1 has nothing banked to rank anybody by, so a chip shows the medal for
+   * its seat's settled place in the round itself: nothing on an untouched board,
+   * and then a medal the moment a place is locked in — bronze on the player who
+   * goes out third from last, then silver, then gold on the survivor. Seats
+   * knocked out together share a settled place, and so share the medal.
+   */
+  const settled = tournament && tournament.round === 1 && !tournament.decider
+    ? placesInRound(game)
+    : null;
+
+  /** Which medal this seat wears, as a place, or null for no medal at all. */
+  function medalFor(seat: number): number | null {
+    if (!tournament) return null;
+    if (settled) {
+      const place = settled[seat];
+      // 0 until the seat's place is locked in, so an untouched board carries no
+      // medals at all.
+      return place >= 1 && place <= 3 ? place : null;
+    }
+    // From round 2 on it is the cup's standings, frozen for the whole round.
+    const row = frozen.find((s) => s.playerId === game.players[seat].id);
+    if (!row || row.gone || row.place < 1 || row.place > 3) return null;
+    return row.place;
+  }
 
   /**
    * The result, hung off the overlay rather than off the moment the server
@@ -306,19 +394,30 @@ export default function Game({
             <div key={p.id} className={classes} style={{ borderColor: color.main }}>
               <span className="swatch" style={{ backgroundColor: color.main }} />
               <span className="chip-name">{p.name}</span>
-              {/* Between the name and the count: the trophy is fixed for the
-                  whole game while the count and the clock both move, so the
-                  still thing sits with the identity and all the movement stays
-                  at the trailing edge. */}
-              {(winsAtStart.get(p.id) ?? 0) > 0 && (
-                <span
-                  className="chip-wins"
-                  role="img"
-                  aria-label={`${winsAtStart.get(p.id)} won before this game`}
-                >
-                  🏆 {winsAtStart.get(p.id)}
-                </span>
-              )}
+              {/* Between the name and the count: fixed for the whole round while
+                  the count and the clock both move, so the still thing sits with
+                  the identity and all the movement stays at the trailing edge.
+                  During a cup the medal takes the slot outright — the trophy
+                  tally is a room record and the cup has its own standings, and
+                  two of those on one chip is one too many. */}
+              {tournament
+                ? (() => {
+                    const place = medalFor(i);
+                    return place ? (
+                      <span className="chip-medal" role="img" aria-label={PLACE_NAMES[place - 1]}>
+                        {MEDALS[place - 1]}
+                      </span>
+                    ) : null;
+                  })()
+                : (winsAtStart.get(p.id) ?? 0) > 0 && (
+                    <span
+                      className="chip-wins"
+                      role="img"
+                      aria-label={`${winsAtStart.get(p.id)} won before this game`}
+                    >
+                      🏆 {winsAtStart.get(p.id)}
+                    </span>
+                  )}
               <span className="chip-count">{counts[i]}</span>
               {game.clock && (
                 <ClockReadout
@@ -396,7 +495,100 @@ export default function Game({
           </div>
         )}
 
-        {showResult && (
+        {/* Between rounds the dim covers the board and nothing else — no `page`,
+            exactly as the pause overlay above — so the chips with their fresh
+            medals, the room tag and Leave all stay live above it. A cup is not
+            over, and it should not read as though it were. */}
+        {showResult && tournament && !tournament.finished && (
+          <div className="overlay" role="dialog" aria-modal="true">
+            <div className="overlay-card">
+              {/* A decider is always the board still to come, never the one
+                  behind this card: once one has been played the cup is over and
+                  the final card is what is up. */}
+              <h3>
+                {tournament.decider
+                  ? 'Decider next'
+                  : `Round ${tournament.round} / ${tournament.rounds}`}
+              </h3>
+              <p className="win-total">
+                {game.winner != null
+                  ? `${game.players[game.winner].name} takes the round`
+                  : 'Nobody wins…'}
+              </p>
+              <Leaderboard standings={tournament.standings} />
+              {/* Level at the top with the last round played: sudden death for
+                  the cup, between the tied leaders and nobody else. */}
+              {tournament.decider && (
+                <p className="win-total">Level at the top — the leaders play for the cup.</p>
+              )}
+              {tournament.nextIn !== null && (
+                <p className="next-round">
+                  <span>{tournament.decider ? 'Decider in' : 'Next round in'}</span>
+                  <Countdown remaining={tournament.nextIn} />
+                </p>
+              )}
+              {/* The host's skip, not the host's permission: the countdown deals
+                  the next board on its own, so a cup never stalls on somebody
+                  who has walked away. */}
+              {isHost && tournament.nextIn !== null && (
+                <button className="btn primary" onClick={onNextRound}>
+                  Start now
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* The cup's end, on the full-window card a single game ends on: it is
+            an ending, and it reads as one. */}
+        {showResult && tournament && tournament.finished && (
+          <div className="overlay page" role="dialog" aria-modal="true">
+            <div className="overlay-card">
+              {(() => {
+                const champions = tournament.standings.filter((s) =>
+                  tournament.championIds.includes(s.playerId),
+                );
+                if (!champions.length) return <h3>Tournament over</h3>;
+                const mine = tournament.championIds.includes(playerId);
+                return (
+                  <h3>
+                    {mine
+                      ? 'You win the tournament! 🎉'
+                      : `${champions.map((c) => c.name).join(' & ')} ${
+                          champions.length > 1 ? 'share' : 'wins'
+                        } the tournament!`}
+                  </h3>
+                );
+              })()}
+              <Leaderboard standings={tournament.standings} />
+              {tournament.championIds.length === 1 &&
+                (() => {
+                  // The live figure, not the snapshot: one trophy for the whole
+                  // cup, and this is the one place it is meant to be seen.
+                  const total = roomPlayers.find(
+                    (p) => p.id === tournament.championIds[0],
+                  )?.wins;
+                  return total ? (
+                    <p className="win-total">
+                      🏆 {total} {total === 1 ? 'win' : 'wins'} in this room
+                    </p>
+                  ) : null;
+                })()}
+              {isHost ? (
+                <button className="btn primary" onClick={onPlayAgain}>
+                  Back to lobby
+                </button>
+              ) : (
+                <p className="waiting">Waiting for the host…</p>
+              )}
+              <button className="btn subtle" onClick={onLeave}>
+                Leave
+              </button>
+            </div>
+          </div>
+        )}
+
+        {showResult && !tournament && (
           <div className="overlay page" role="dialog" aria-modal="true">
             <div className="overlay-card">
               {game.winner != null ? (

@@ -546,6 +546,12 @@ export default function App() {
     });
   };
 
+  const chooseTournament = (rounds: number | null) => {
+    socket.emit('room:tournament', { rounds }, (res: any) => {
+      if (!res?.ok) showToast(res?.error ?? 'Could not set the tournament');
+    });
+  };
+
   const chooseMapShape = (id: string) => {
     socket.emit('room:mapShape', { id }, (res: any) => {
       if (!res?.ok) showToast(res?.error ?? 'Could not set the map shape');
@@ -553,6 +559,14 @@ export default function App() {
   };
 
   const playAgain = () => socket.emit('game:playAgain');
+
+  // Skipping what is left of the leaderboard's countdown. The server refuses
+  // unless one is actually running, so a stale button does nothing.
+  const nextRound = () => {
+    socket.emit('game:nextRound', (res: any) => {
+      if (!res?.ok && res?.error) showToast(res.error);
+    });
+  };
 
   // Only offered while the openings are still going down; the server holds that
   // line as well, so a stale button is refused rather than obeyed.
@@ -626,6 +640,13 @@ export default function App() {
                 clock is left off entirely when there isn't one — so a default
                 game's tag reads as it always did. */}
             {room.mapShapeId !== DEFAULT_SHAPE_ID && ` · ${mapShapeLabel(room.mapShapeId)}`}
+            {/* Where in the cup this board is, for the same reason: it is the
+                thing that says this game is not the whole story. A decider sits
+                outside the count, so it is named rather than numbered. */}
+            {room.tournament &&
+              (room.tournament.decider
+                ? ' · Decider'
+                : ` · Round ${room.tournament.round}/${room.tournament.rounds}`)}
             {room.timeControlId && ` · ${timeControlLabel(room.timeControlId)}`}
             {room.spectators > 0 && (
               <>
@@ -714,11 +735,13 @@ export default function App() {
                 read as a second Leave: mis-hitting Leave forfeits. A spectator
                 has no `playerId`, and `hostId` is never empty, so the same guard
                 keeps it away from watchers. */}
-            {game?.phase === 'placement' && playerId === hostId && (
-              <button className="btn tiny danger" onClick={abortGame}>
-                Abort
-              </button>
-            )}
+            {game?.phase === 'placement' &&
+              playerId === hostId &&
+              (!room.tournament || room.tournament.round === 1) && (
+                <button className="btn tiny danger" onClick={abortGame}>
+                  Abort
+                </button>
+              )}
             <button className="btn tiny subtle" onClick={leaveRoom}>
               Leave
             </button>
@@ -746,6 +769,7 @@ export default function App() {
             onKick={kickPlayer}
             onColor={chooseColor}
             onTimeControl={chooseTimeControl}
+            onTournament={chooseTournament}
             onMapShape={chooseMapShape}
             onLeave={leaveRoom}
             onToast={showToast}
@@ -758,12 +782,14 @@ export default function App() {
             playerId={playerId}
             hostId={hostId}
             roomPlayers={room.players}
+            tournament={room.tournament}
             pauses={pauses}
             reveal={reveal}
             onRevealDone={() => setReveal(null)}
             onMove={makeMove}
             onKick={kickPlayer}
             onPlayAgain={playAgain}
+            onNextRound={nextRound}
             onLeave={leaveRoom}
           />
         )}

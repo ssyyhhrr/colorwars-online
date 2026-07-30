@@ -789,6 +789,13 @@ textarea {
   gap: 7px;
 }
 
+/* Four options rather than six, so two even rows of two — three columns would
+   leave "7 rounds" stranded on a line of its own, which is the very thing the
+   clock's grid was laid out to avoid. */
+.time-row.cup-row {
+  grid-template-columns: repeat(2, 1fr);
+}
+
 .time-opt {
   min-width: 0;
   background: #f6f3e4;
@@ -1270,6 +1277,14 @@ textarea {
   font-size: 0.75rem;
   font-weight: 800;
   color: #8a887e;
+  white-space: nowrap;
+}
+
+/* The cup's medal, in the slot the trophy tally holds in a single game — one or
+   the other, never both. No count beside it, so it needs no room for one. */
+.chip-medal {
+  font-size: 0.75rem;
+  line-height: 1;
   white-space: nowrap;
 }
 
@@ -1772,6 +1787,82 @@ textarea {
 
 .overlay-card .btn {
   width: 100%;
+}
+
+/* ---------- tournament ---------- */
+
+/* A compact table inside the card, one row per entrant. Full width of the card,
+   so the totals line up down the right-hand edge however long the names are. */
+.leaderboard {
+  list-style: none;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lb-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #f6f3e4;
+  border-radius: 12px;
+  padding: 7px 10px;
+  font-size: 0.9rem;
+  text-align: left;
+}
+
+/* Fixed width, so the swatches line up down the table whether the place beside
+   them is a digit or the dash a departed row carries. */
+.lb-place {
+  min-width: 1.1em;
+  font-weight: 900;
+  color: #6d6b61;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Always present, place or no place: without it the rows below the podium would
+   slide left and the names would stop lining up. */
+.lb-medal {
+  min-width: 1.1em;
+  font-size: 0.85rem;
+  line-height: 1;
+}
+
+/* What this round added, in the muted tone `.win-total` uses — the total beside
+   it is the figure that matters, and this is how it got there. */
+.lb-gain {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #6d6b61;
+  white-space: nowrap;
+}
+
+.lb-points {
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  min-width: 1.4em;
+  text-align: right;
+}
+
+/* Gone from the cup: points frozen where they stood, and no longer in the
+   running. Faded the same way an absent lobby row is, and for the same reason —
+   the row is still part of the record. */
+.lb-row.gone {
+  opacity: 0.5;
+}
+
+/* The countdown above the host's skip. The words and the number as two items
+   rather than one sentence, so a digit dropping does not drag the words along
+   with it — the same trick `.pause-wait` plays. */
+.next-round {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: #6d6b61;
 }
 
 .pause-row {
