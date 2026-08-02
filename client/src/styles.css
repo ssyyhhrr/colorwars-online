@@ -1398,18 +1398,6 @@ textarea {
   white-space: nowrap;
 }
 
-/* Round 1 settles places as seats are knocked out, so a medal arrives on a chip
-   mid-game. Without a slot held for it the chip widens as it lands, which can
-   rewrap the whole row and jump the board under it — the same reasoning as
-   `.chip-count`'s 40px floor. 1.35em clears the widest emoji advance width in
-   the wild (Noto Color Emoji is ~1.28em, Apple's ~1.16em), so the slot holds
-   whichever font the platform draws it in. Round 2 on needs no slot: those
-   medals are frozen for the whole round and never appear mid-board. */
-.chip-medal.reserved {
-  min-width: 1.35em;
-  text-align: center;
-}
-
 /* A floor wide enough for three digits — boards run to 11x11, so a count can
    reach 121 — because a chip widening as its count crosses from 9 to 10 can
    rewrap the whole chips row, and a row appearing or vanishing moves the board
