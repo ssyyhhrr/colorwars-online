@@ -98,6 +98,18 @@ export const CAPTURE_GAP_MS = 110;
 export const RESULT_BEAT_MS = 400;
 
 /**
+ * A seat going out, as a pitch for `lose`. No file of its own: the losing sound
+ * played well down is recognisably the going-out sound without being the
+ * game-over one — the same trick as `play('power', 0.72)` for a drop landing,
+ * which is that beat's own event running the other way.
+ *
+ * Table news rather than private, like the capture sound: everybody watching a
+ * chain hears the knockout it lands. Suppressed on the beat that decides the
+ * game, where `win`/`lose` follows RESULT_BEAT_MS later and says it louder.
+ */
+export const KO_RATE = 0.75;
+
+/**
  * The capture sound goes up a step for every wave the chain has already been
  * through, so a reaction crossing the board is heard climbing as well as watched
  * spreading. A chain here has no length limit, though, and a climb that simply

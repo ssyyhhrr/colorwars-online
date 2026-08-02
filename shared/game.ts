@@ -814,14 +814,25 @@ export function advanceTurn(state: GameState): void {
   }
 }
 
-export function cellCounts(state: GameState): number[] {
-  const counts = new Array(state.players.length).fill(0);
-  for (const row of state.grid) {
+/**
+ * Cells per seat on a bare grid. Split out of `cellCounts` so that a board part
+ * way through playing a move out can count what it is actually drawing, without
+ * having to synthesise a whole `GameState` around it.
+ */
+export function gridCounts(grid: Cell[][], seats: number): number[] {
+  const counts = new Array(seats).fill(0);
+  for (const row of grid) {
     for (const cell of row) {
-      if (cell.owner !== null) counts[cell.owner]++;
+      // A cup can deal a narrower board between rounds; a stale owner index
+      // must not write past the end.
+      if (cell.owner !== null && cell.owner < seats) counts[cell.owner]++;
     }
   }
   return counts;
+}
+
+export function cellCounts(state: GameState): number[] {
+  return gridCounts(state.grid, state.players.length);
 }
 
 export function updateEliminations(state: GameState): void {

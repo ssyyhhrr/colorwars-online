@@ -1279,7 +1279,11 @@ textarea {
   border-radius: 999px;
   padding: 5px 12px 5px 7px;
   font-size: 0.85rem;
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  /* Opacity among them because `.eliminated` below now lands mid-cascade, on
+     the wave that empties the seat's last circle rather than on the frame the
+     move arrived — and a chip that snapped to half opacity in the middle of an
+     animation would read as a glitch rather than as a knockout. */
+  transition: transform 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
   /* The anchor a callout rises from. */
   position: relative;
 }
@@ -1403,6 +1407,15 @@ textarea {
   font-size: 0.8rem;
   min-width: 40px;
   text-align: center;
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+
+/* The count stepping. It steps once per wave now, in the middle of a cascade,
+   so it needs a moment of its own to be noticed — an instant change halfway
+   through an animation is the one thing that reads as a glitch. Held for the
+   length of the transition and then let go, so the number swells and settles. */
+.chip-count.ticked {
+  transform: scale(1.18);
 }
 
 /* Tabular figures, so a clock counting down does not jitter the chip wider and
@@ -2428,7 +2441,11 @@ textarea {
   .circle,
   .mini-circle,
   .projectile,
-  .last-move {
+  .last-move,
+  /* The number is the information and stays; the pop it swells with is the
+     motion and goes. The chip's own opacity fade is left alone for the same
+     reason — that one is what says a seat has gone out. */
+  .chip-count {
     transition-duration: 1ms;
     animation-duration: 1ms;
   }

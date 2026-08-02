@@ -15,7 +15,7 @@ import type {
 } from '../../../shared/types';
 import type { MoveEvent } from '../App';
 import { RESULT_BEAT_MS, play } from '../sound';
-import Board from './Board';
+import Board, { type BoardView } from './Board';
 import StartReveal from './StartReveal';
 
 /**
@@ -139,6 +139,43 @@ function ClockReadout({
   );
 }
 
+/**
+ * How long the count's pop is held before it eases back, matching the
+ * transition on `.chip-count` in the stylesheet.
+ *
+ * The count now steps in the middle of an animation rather than on the frame a
+ * move arrives, and a number that changed instantly there would read as a
+ * glitch rather than as a wave landing. Under `prefers-reduced-motion` the
+ * stylesheet takes the movement out and leaves the digit, which is the
+ * information.
+ */
+const COUNT_POP_MS = 120;
+
+/**
+ * One seat's cell count, which pops as it steps. Its own component so that the
+ * pop is driven by the value actually changing rather than by the chips row
+ * being redrawn — which happens ten times a second while a clock is running.
+ */
+function ChipCount({ value }: { value: number }) {
+  const [ticked, setTicked] = useState(false);
+  // Nothing has stepped yet on the render a chip is born on: a board arriving
+  // with counts already on it is not news, and eight chips popping at once as
+  // the board deals would be.
+  const first = useRef(true);
+
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    setTicked(true);
+    const t = setTimeout(() => setTicked(false), COUNT_POP_MS);
+    return () => clearTimeout(t);
+  }, [value]);
+
+  return <span className={`chip-count${ticked ? ' ticked' : ''}`}>{value}</span>;
+}
+
 /** How long a callout is on screen, matching `callout-rise` in the stylesheet. */
 const CALLOUT_MS = 1100;
 
@@ -204,6 +241,7 @@ export default function Game({
   game,
   moveEvent,
   heldUntil,
+  settledSeq,
   playerId,
   hostId,
   roomPlayers,
@@ -211,6 +249,7 @@ export default function Game({
   pauses,
   reveal,
   onRevealDone,
+  onSettled,
   onMove,
   onKick,
   onPlayAgain,
@@ -221,6 +260,13 @@ export default function Game({
   moveEvent: MoveEvent | null;
   /** Straight through to the board; see `Board`'s own note on it. */
   heldUntil: number;
+  /**
+   * The last move the board has finished playing out. Kept in `App` rather than
+   * here because the page background needs the same answer: nothing outside the
+   * board may run ahead of it, and there should be one place that says how far
+   * along it is.
+   */
+  settledSeq: number;
   playerId: string;
   hostId: string;
   /** Who is actually connected right now, which the game state does not say. */
@@ -231,6 +277,8 @@ export default function Game({
   /** Non-null while the wheel showing who starts is on screen. */
   reveal: { spin: number } | null;
   onRevealDone: () => void;
+  /** Straight through to the board, and back up to `App`; see `settledSeq`. */
+  onSettled: (seq: number) => void;
   onMove: (r: number, c: number) => void;
   onKick: (id: string) => void;
   onPlayAgain: () => void;
@@ -242,8 +290,26 @@ export default function Game({
   const isHost = playerId === hostId;
   const paused = pauses.length > 0;
   const ended = game.phase === 'ended';
-  // The board reports the last move it has finished playing out.
-  const [settledSeq, setSettledSeq] = useState(0);
+  /**
+   * The move on screen has not finished crossing the board. The one definition
+   * of "nothing out here may run ahead of it" — the counts, the greying, the
+   * medals, the chip highlight and the banner all hang off it.
+   *
+   * The `moveEvent` term matters as much as the sequence one: any update that
+   * is not a move clears `moveEvent` and cuts a cascade short, and everything
+   * has to snap to the server's truth at that moment rather than sit waiting on
+   * a settle that will never arrive.
+   */
+  const held = moveEvent && settledSeq < moveEvent.seq ? moveEvent : null;
+  const holding = held !== null;
+  /**
+   * Whose turn the board looks like it is on. The state that arrives with a
+   * move has already advanced the turn, so during a cascade that is the player
+   * *after* the one whose chain is still crossing the screen.
+   */
+  const shownTurn = held ? held.move.playerIndex : game.currentTurn;
+  /** Whether the board has got as far as the ending, rather than the server. */
+  const shownEnded = !holding && ended;
   // And whether a move is currently lined up for a turn still to come, which is
   // worth saying in words: a first premove is easily set by accident, and the
   // way back out of one is not something the board can show on its own.
@@ -251,6 +317,13 @@ export default function Game({
   // The text currently rising off the chips. Board decides when each one is
   // due, since it is the one place that knows when a wave lands on screen.
   const [callouts, setCallouts] = useState<LiveCallout[]>([]);
+  /**
+   * What the board says it is drawing. The chips are read off this rather than
+   * off the game: a move arrives with the state it was played to, so counting
+   * that grid puts every post-cascade figure on the chips at the instant the
+   * chain sets off. Null only until the board has published for the first time.
+   */
+  const [view, setView] = useState<BoardView | null>(null);
   const calloutId = useRef(0);
   const calloutTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
 
@@ -276,7 +349,7 @@ export default function Game({
   // arrives with the move that produced it, so without this the winner is named
   // over the top of a cascade still crossing the screen. An ending that carries
   // no move — someone leaving — has nothing to wait for.
-  const showResult = ended && (!moveEvent || settledSeq >= moveEvent.seq);
+  const showResult = shownEnded;
   const revealing = reveal !== null;
   /**
    * Everyone's wins as they stood when this game began. A snapshot rather than
@@ -332,9 +405,23 @@ export default function Game({
    * and then a medal the moment a place is locked in — bronze on the player who
    * goes out third from last, then silver, then gold on the survivor. Seats
    * knocked out together share a settled place, and so share the medal.
+   *
+   * Read off the knockouts the board has actually shown, so a medal lands on
+   * the same beat as its seat's grey rather than at the head of the cascade
+   * that earned it.
    */
+  // Groups whose every seat the board has visibly knocked out. A group is
+  // written once per move but its seats can go out on different waves, so it is
+  // held until the last of them has — a shared place must not be revealed
+  // before both seats are visibly gone. Groups from earlier moves are already
+  // fully revealed and so pass this untouched.
+  const shownKnockouts = holding
+    ? game.knockouts.filter((group) => group.every((s) => view?.out.includes(s) ?? false))
+    : game.knockouts;
   const settled = tournament && tournament.round === 1 && !tournament.decider
-    ? placesInRound(game)
+    ? // `placesInRound` reads nothing but the seat count, the knockouts and the
+      // phase, so this stands in for the state the board is showing.
+      placesInRound({ ...game, knockouts: shownKnockouts, phase: shownEnded ? 'ended' : 'playing' })
     : null;
 
   /** Which medal this seat wears, as a place, or null for no medal at all. */
@@ -367,11 +454,19 @@ export default function Game({
     return () => clearTimeout(t);
   }, [showResult, myIndex, game.winner]);
   const offline = new Set(roomPlayers.filter((p) => !p.connected).map((p) => p.id));
-  const counts = cellCounts(game);
-  const current = game.players[game.currentTurn];
+  // What the board says it is drawing, falling back to the server's grid only
+  // for the render before the board's first publish.
+  const counts = view?.counts ?? cellCounts(game);
+  const current = game.players[shownTurn];
   // The draw is still running, so the board is not anyone's to touch yet.
+  //
+  // Off `shownTurn`, so the turn arrives with the board rather than ahead of
+  // it. That makes `canPlay` land later than it used to, which is strictly
+  // safer: `Board` already refused every tap over that window through
+  // `settling`, and it calls `settle(false)` and `onSettled` from the same
+  // timer, so the board coming free and the turn arriving are one commit.
   const myTurn =
-    !ended && !paused && !revealing && game.currentTurn === myIndex && me?.status === 'active';
+    !shownEnded && !paused && !revealing && shownTurn === myIndex && me?.status === 'active';
 
   let banner: string;
   if (showResult) {
@@ -410,12 +505,16 @@ export default function Game({
           // until then the chip is the only sign they are gone.
           const away = offline.has(p.id);
           const color = p.status === 'abandoned' || away ? GREY : colorFor(p.color);
+          // Held back to the wave that empties their last circle, unlike the
+          // greying above: a walkout is not something the board was ever going
+          // to show, but a knockout is the whole point of the chain crossing it.
+          const out = holding ? (view?.out.includes(i) ?? false) : p.status === 'eliminated';
           const classes = [
             'chip',
-            !ended && !paused && !revealing && i === game.currentTurn && p.status === 'active'
+            !shownEnded && !paused && !revealing && i === shownTurn && p.status === 'active'
               ? 'current'
               : '',
-            p.status === 'eliminated' ? 'eliminated' : '',
+            out ? 'eliminated' : '',
             p.status === 'abandoned' ? 'abandoned' : '',
             away && p.status !== 'abandoned' ? 'away' : '',
           ]
@@ -449,7 +548,7 @@ export default function Game({
                       🏆 {winsAtStart.get(p.id)}
                     </span>
                   )}
-              <span className="chip-count">{counts[i]}</span>
+              <ChipCount value={counts[i]} />
               {game.clock && (
                 <ClockReadout
                   clock={game.clock}
@@ -490,7 +589,8 @@ export default function Game({
           myIndex={myIndex}
           canPlay={!!myTurn}
           onCell={onMove}
-          onSettled={setSettledSeq}
+          onSettled={onSettled}
+          onView={setView}
           onPremove={setPremoveSet}
           onCallout={showCallout}
         />

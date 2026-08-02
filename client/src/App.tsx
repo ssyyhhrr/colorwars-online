@@ -143,6 +143,17 @@ export default function App() {
    * a move carries its own timing, and the board works that out for itself.
    */
   const [heldUntil, setHeldUntil] = useState(0);
+  /**
+   * The last move the board has finished playing out, as it reports it. Held up
+   * here rather than in `Game` because the page background needs the same
+   * answer: a move arrives with the state it was played to, so the page would
+   * otherwise turn the next player's colour — or, on a deciding move, the
+   * winner's — at the head of the cascade that is still crossing the board.
+   *
+   * Reset to 0 wherever `moveEvent` is, since the two are only ever read
+   * together and a stale one would say a move that is gone had finished.
+   */
+  const [settledSeq, setSettledSeq] = useState(0);
   const [pauses, setPauses] = useState<PauseInfo[]>([]);
   // Non-null only while the wheel showing who starts is on screen.
   const [reveal, setReveal] = useState<{ spin: number } | null>(null);
@@ -293,6 +304,7 @@ export default function App() {
     setRoom(null);
     setGame(null);
     setMoveEvent(null);
+    setSettledSeq(0);
     setHeldUntil(0);
     setReveal(null);
     setPauses([]);
@@ -328,6 +340,7 @@ export default function App() {
         setGame(res.game);
         setPauses(res.pauses ?? []);
         setMoveEvent(null);
+        setSettledSeq(0);
         setHeldUntil(Date.now() + (res.heldFor ?? 0));
         setReveal(null);
         setSpectating(true);
@@ -433,6 +446,7 @@ export default function App() {
         setHostId(res.room.hostId);
         setPauses(res.pauses ?? []);
         setMoveEvent(null);
+        setSettledSeq(0);
         setHeldUntil(Date.now() + (res.heldFor ?? 0));
         setSpectating(false);
         spectatingRef.current = false;
@@ -477,6 +491,7 @@ export default function App() {
           setSpectating(false);
           setGame(null);
           setMoveEvent(null);
+          setSettledSeq(0);
           setHeldUntil(0);
           setPauses([]);
           setReveal(null);
@@ -489,6 +504,7 @@ export default function App() {
       if (view.status === 'lobby') {
         setGame(null);
         setMoveEvent(null);
+        setSettledSeq(0);
         setHeldUntil(0);
         setPauses([]);
         setReveal(null);
@@ -501,6 +517,7 @@ export default function App() {
       setHostId(payload.hostId);
       setPauses(payload.pauses);
       setMoveEvent(null);
+      setSettledSeq(0);
       // Set rather than extended: a board dealt now owns its own wheel, and
       // whatever the round before it was still holding died with it.
       setHeldUntil(Date.now() + (payload.heldFor ?? 0));
@@ -520,6 +537,7 @@ export default function App() {
         setMoveEvent({ seq: seqRef.current, move: u.move, game: u.game });
       } else {
         setMoveEvent(null);
+        setSettledSeq(0);
       }
       // Somebody dropped and the game has stopped dead for them. Worth its own
       // sound rather than the departure one: they have a minute to come back
@@ -704,7 +722,16 @@ export default function App() {
 
   let pageBg = NEUTRAL_PAGE;
   if (screen === 'game' && game) {
-    if (game.phase === 'ended') {
+    // The move on screen has not finished crossing the board. Everything the
+    // state that arrived with it says about whose turn it is — and about the
+    // game being over — is ahead of what anyone is looking at.
+    const holding = moveEvent !== null && settledSeq < moveEvent.seq;
+    if (holding) {
+      // The mover's colour for as long as their move owns the board, which is
+      // what the callout's halo has always assumed — and what stops the page
+      // turning the winner's colour at the head of the deciding cascade.
+      pageBg = colorFor(game.players[moveEvent.move.playerIndex].color).page;
+    } else if (game.phase === 'ended') {
       const winner = game.winner != null ? game.players[game.winner] : null;
       pageBg = winner ? colorFor(winner.color).page : GREY.page;
     } else {
@@ -893,6 +920,7 @@ export default function App() {
             game={game}
             moveEvent={moveEvent}
             heldUntil={heldUntil}
+            settledSeq={settledSeq}
             playerId={playerId}
             hostId={hostId}
             roomPlayers={room.players}
@@ -900,6 +928,7 @@ export default function App() {
             pauses={pauses}
             reveal={reveal}
             onRevealDone={() => setReveal(null)}
+            onSettled={setSettledSeq}
             onMove={makeMove}
             onKick={kickPlayer}
             onPlayAgain={playAgain}

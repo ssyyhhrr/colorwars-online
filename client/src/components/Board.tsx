@@ -7,7 +7,7 @@ import type {
   GameState,
   Phase,
 } from '../../../shared/types';
-import { isEnded, isMiddle, placementBlocked } from '../../../shared/game';
+import { cellCounts, gridCounts, isEnded, isMiddle, placementBlocked } from '../../../shared/game';
 import { playableMask } from '../../../shared/mapShapes';
 // A circle going off takes two beats: its dots turn into a square, then the
 // corners are thrown at the neighbours. Every explosion gets both, whether a
@@ -19,7 +19,7 @@ import { GREY, colorFor } from '../../../shared/colors';
 import { type PowerUpKind, powerUpByKind } from '../../../shared/powerups';
 import type { MoveEvent } from '../App';
 import { dotPositions, dotStyle } from '../dots';
-import { CAPTURE_GAP_MS, play, playCapture } from '../sound';
+import { CAPTURE_GAP_MS, KO_RATE, play, playCapture } from '../sound';
 import PowerUpIcon from './PowerUpIcon';
 
 type Dir = 'up' | 'down' | 'left' | 'right';
@@ -55,6 +55,22 @@ interface Firing {
   /** The square it fired from. Quake has no single one, and is marked on the board instead. */
   r: number;
   c: number;
+}
+
+/**
+ * What the board is showing right now, for anything drawn outside it.
+ *
+ * The server's copy of the game is the board once the move has finished, so
+ * anything read off it mid-cascade is a spoiler: the chips would carry the
+ * post-cascade counts, and a knocked-out seat would grey while the chain that
+ * did it was still crossing the board. This is the board's own account of
+ * itself instead, and it is only ever as far along as the pixels.
+ */
+export interface BoardView {
+  /** Cells per seat on the drawn board, held steady while dots are in flight. */
+  counts: number[];
+  /** Seats the board has visibly knocked out, in the order they went. */
+  out: number[];
 }
 
 const NOWHERE: ReadonlySet<string> = new Set();
@@ -125,6 +141,7 @@ export default function Board({
   canPlay,
   onCell,
   onSettled,
+  onView,
   onPremove,
   onCallout,
 }: {
@@ -150,6 +167,13 @@ export default function Board({
    * than over the top of a cascade still in flight.
    */
   onSettled?: (seq: number) => void;
+  /**
+   * The board's own account of itself, republished on every beat. The chips are
+   * drawn from this rather than from the server's grid: the server's copy is the
+   * board once the move has finished, and the chips must not be ahead of what is
+   * on screen.
+   */
+  onView?: (view: BoardView) => void;
   /** A move is lined up, or is no longer — so the banner can say so. */
   onPremove?: (armed: boolean) => void;
   /**
@@ -160,6 +184,18 @@ export default function Board({
   onCallout?: (c: Callout) => void;
 }) {
   const [grid, setGrid] = useState<Cell[][]>(() => cloneGrid(game.grid));
+  /**
+   * The board on screen, where it can be read the instant it is written. Every
+   * beat below is scheduled from a timer and works from the beat before it, so
+   * the value each one needs is one another timer has just put there — which is
+   * a render away in state, and here now. The state is what draws; this is what
+   * the next beat is worked out from. See `settlingRef` for the same idea.
+   */
+  const gridRef = useRef(grid);
+  /** What the chips are drawn from; see `BoardView`. */
+  const [view, setView] = useState<BoardView>(() => ({ counts: cellCounts(game), out: [] }));
+  /** The same thing, readable now rather than next render — as `gridRef`. */
+  const viewRef = useRef(view);
   // Every circle going off in the current wave, keyed by square. A wave fires
   // as one, so there is rarely just the one.
   const [bursts, setBursts] = useState<ReadonlyMap<string, Burst>>(NO_BURSTS);
@@ -249,6 +285,61 @@ export default function Board({
     timers.current = [];
   };
 
+  /** Draw this board, and remember it for whatever beat comes next. */
+  const showGrid = (next: Cell[][]): Cell[][] => {
+    gridRef.current = next;
+    setGrid(next);
+    return next;
+  };
+
+  /** The board on screen with these squares changed. */
+  const bumpGrid = (updates: CellUpdate[]): Cell[][] =>
+    showGrid(applyUpdates(gridRef.current, updates));
+
+  const commitView = (next: BoardView): BoardView => {
+    viewRef.current = next;
+    setView(next);
+    return next;
+  };
+
+  /**
+   * Say what the board is showing, on the beat it starts showing it.
+   *
+   * `eliminated` is the seats the server's finished state says are out. The
+   * drawn count decides *when* a seat is shown out, never *whether*: during the
+   * opening everybody who has not yet put a circle down has no cells at all and
+   * is very much still in, so a bare "count is zero" rule would grey the whole
+   * table. Once shown out a seat stays out for the rest of the move, so nothing
+   * can flicker back.
+   */
+  const publish = (g: Cell[][], eliminated: readonly number[], quiet = false) => {
+    const prev = viewRef.current;
+    const counts = gridCounts(g, game.players.length);
+    // Sticky: a seat shown out stays out for the rest of the move.
+    const out = [...prev.out];
+    for (const seat of eliminated) {
+      if (counts[seat] === 0 && !out.includes(seat)) out.push(seat);
+    }
+    commitView({ counts, out });
+    if (quiet || out.length === prev.out.length) return;
+    // One note per beat, not one per seat: several can go out together and two
+    // copies of the same file at the same instant is twice the amplitude, not
+    // twice the news.
+    const remaining = game.players.filter(
+      (p, i) => p.status !== 'abandoned' && !out.includes(i),
+    ).length;
+    // Suppressed on the beat that decides the game: win/lose lands
+    // RESULT_BEAT_MS later and says it louder.
+    if (remaining > 1) play('lose', KO_RATE);
+  };
+
+  // Published from an effect rather than from inside a render — and from the
+  // one place, so a parent redrawing for its own reasons never hears a knockout
+  // twice.
+  useEffect(() => {
+    onView?.(view);
+  }, [view, onView]);
+
   /**
    * Which squares of the grid are actually part of the map. Derived from the
    * game rather than sent with it — the mask is a pure function of the shape and
@@ -277,9 +368,24 @@ export default function Board({
       lastSeq.current = seq;
       clearTimers();
       const { move, game: finalGame } = moveEvent;
+      /**
+       * Who this move puts out, according to the state it has already been
+       * played to on the server. Which of them the board has actually shown
+       * going out is decided beat by beat below; this is only the list of seats
+       * whose count reaching zero is a knockout rather than an opening not yet
+       * played.
+       */
+      const eliminated = finalGame.players
+        .map((p, i) => (p.status === 'eliminated' ? i : -1))
+        .filter((i) => i >= 0);
+      // This move reveals its own knockouts from scratch. A seat that was
+      // already out before it began keeps its grey — and, being no news, makes
+      // no noise when the tap below republishes it.
+      commitView({ counts: viewRef.current.counts, out: [] });
+      publish(gridRef.current, eliminated, true);
 
       // The tap lands at once; its dots rotate into their new layout on their own.
-      setGrid((g) => applyUpdates(g, [move.tap]));
+      publish(bumpGrid([move.tap]), eliminated);
       setBursts(NO_BURSTS);
       setLanded(NOWHERE);
       setFiring(null);
@@ -327,12 +433,15 @@ export default function Board({
         // landing pop a third of a second later, having been on screen the
         // whole time.
         const quietDrop = move.drop;
-        setGrid(
-          quietDrop
-            ? applyUpdates(cloneGrid(finalGame.grid), [
-                { r: quietDrop.r, c: quietDrop.c, dots: 0, owner: null },
-              ])
-            : cloneGrid(finalGame.grid),
+        publish(
+          showGrid(
+            quietDrop
+              ? applyUpdates(cloneGrid(finalGame.grid), [
+                  { r: quietDrop.r, c: quietDrop.c, dots: 0, owner: null },
+                ])
+              : cloneGrid(finalGame.grid),
+          ),
+          eliminated,
         );
         // Nothing went off, but the dots still swing round into their new
         // layout — every opening circle goes down this way, and so does every
@@ -345,7 +454,8 @@ export default function Board({
             if (quietDrop) {
               // Grid and marker in the one commit, so the icon is born already
               // carrying its landing pop rather than appearing and then popping.
-              setGrid((g) => applyUpdates(g, [quietDrop]));
+              // Nothing changes hands, so there is nothing to republish.
+              bumpGrid([quietDrop]);
               setDropped(cellKey(quietDrop.r, quietDrop.c));
               play('power', 0.72);
             }
@@ -397,7 +507,9 @@ export default function Board({
           const updates = step.updates;
           timers.current.push(
             setTimeout(() => {
-              setGrid((g) => applyUpdates(g, updates));
+              // Crater and Quake change counts without a wave, and a Quake can
+              // empty somebody's last circle, so this beat publishes too.
+              publish(bumpGrid(updates), eliminated);
               setBursts(NO_BURSTS);
               setLanded(NOWHERE);
               setFiring({ kind: effect.kind, r: effect.r, c: effect.c });
@@ -434,7 +546,12 @@ export default function Board({
 
         timers.current.push(
           setTimeout(() => {
-            setGrid((g) => applyUpdates(g, emptied));
+            // Deliberately not published: the emptied circles are in the air,
+            // still visibly the mover's, and counting the board literally here
+            // would drop their count for the length of the flight and then
+            // spike it past its old value on the landing. The dip is also
+            // exactly what the knockout check would misread.
+            bumpGrid(emptied);
             setBursts(wave);
           }, launchAt),
         );
@@ -443,8 +560,9 @@ export default function Board({
           setTimeout(() => {
             // Same tick as clearing the bursts, so React commits the handover
             // in one paint: each projectile is replaced by the settled circle
-            // standing in exactly the spot the projectile had reached.
-            setGrid((g) => applyUpdates(g, step.updates));
+            // standing in exactly the spot the projectile had reached. This is
+            // the frame the counts step on, and the frame a knockout is shown.
+            publish(bumpGrid(step.updates), eliminated);
             setLanded(new Set(step.updates.map((u) => cellKey(u.r, u.c))));
             setBursts(NO_BURSTS);
           }, launchAt + flyMs),
@@ -482,7 +600,9 @@ export default function Board({
       timers.current.push(
         setTimeout(
           () => {
-            setGrid(cloneGrid(finalGame.grid));
+            // A reconciliation as much as a beat: if the animated board somehow
+            // never showed a seat at zero, this is where the server's truth wins.
+            publish(showGrid(cloneGrid(finalGame.grid)), eliminated);
             setBursts(NO_BURSTS);
             setLanded(NOWHERE);
             setFiring(null);
@@ -501,7 +621,16 @@ export default function Board({
       );
     } else if (!moveEvent) {
       clearTimers();
-      setGrid(cloneGrid(game.grid));
+      showGrid(cloneGrid(game.grid));
+      // Straight from the server, knockouts and all: there is no move on screen
+      // to hold anything back from, and a client that has just arrived — a
+      // rejoin, a watcher walking in — has to be right about who is already out
+      // without ever having watched them go. No sound either; nothing has just
+      // happened here.
+      commitView({
+        counts: cellCounts(game),
+        out: game.players.map((p, i) => (p.status === 'eliminated' ? i : -1)).filter((i) => i >= 0),
+      });
       setBursts(NO_BURSTS);
       setLanded(NOWHERE);
       setFiring(null);
@@ -633,7 +762,15 @@ export default function Board({
   // Every square stays neutral except those held by the player currently
   // choosing a move, which take their colour — so whose circles are in play
   // is visible to everyone at the table, not just to whoever is on turn.
-  const activeSeat = isEnded(game) ? -1 : game.currentTurn;
+  //
+  // The mover keeps it for as long as their move owns the board: the turn has
+  // already been advanced in the state that arrived with the move, and tinting
+  // the next player's circles while the mover's chain is still crossing the
+  // board would say the turn had passed before it had. A pleasant side effect —
+  // as the chain spreads, squares taking the mover's colour take the tint with
+  // them.
+  const activeSeat =
+    settling && moveEvent ? moveEvent.move.playerIndex : isEnded(game) ? -1 : game.currentTurn;
   const activeTint = activeSeat >= 0 ? colorFor(game.players[activeSeat].color).tint : undefined;
 
   // The square play was last on, marked in the colour of whoever put it there.
