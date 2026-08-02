@@ -1386,11 +1386,28 @@ textarea {
 }
 
 /* The cup's medal, in the slot the trophy tally holds in a single game — one or
-   the other, never both. No count beside it, so it needs no room for one. */
+   the other, never both. No count beside it, so it needs no room for one.
+
+   1rem with `line-height: 1` is the largest this goes without growing the chip:
+   the swatch beside it is already 16px, so the medal costs nothing in height,
+   and the chips row stays where it is above a board that is height-capped on a
+   phone. */
 .chip-medal {
-  font-size: 0.75rem;
+  font-size: 1rem;
   line-height: 1;
   white-space: nowrap;
+}
+
+/* Round 1 settles places as seats are knocked out, so a medal arrives on a chip
+   mid-game. Without a slot held for it the chip widens as it lands, which can
+   rewrap the whole row and jump the board under it — the same reasoning as
+   `.chip-count`'s 40px floor. 1.35em clears the widest emoji advance width in
+   the wild (Noto Color Emoji is ~1.28em, Apple's ~1.16em), so the slot holds
+   whichever font the platform draws it in. Round 2 on needs no slot: those
+   medals are frozen for the whole round and never appear mid-board. */
+.chip-medal.reserved {
+  min-width: 1.35em;
+  text-align: center;
 }
 
 /* A floor wide enough for three digits — boards run to 11x11, so a count can
@@ -2299,10 +2316,13 @@ textarea {
 }
 
 /* Always present, place or no place: without it the rows below the podium would
-   slide left and the names would stop lining up. */
+   slide left and the names would stop lining up. 1.25rem fits inside the row as
+   it already stands — the swatch beside it is 20px — so the table does not grow
+   taller with eight entrants on it. The floor is in em so it scales with the
+   glyph; 1.3em clears the widest emoji advance width. */
 .lb-medal {
-  min-width: 1.1em;
-  font-size: 0.85rem;
+  min-width: 1.3em;
+  font-size: 1.25rem;
   line-height: 1;
 }
 

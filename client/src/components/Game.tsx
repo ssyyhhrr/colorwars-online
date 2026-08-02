@@ -539,10 +539,22 @@ export default function Game({
               {tournament
                 ? (() => {
                     const place = medalFor(i);
-                    return place ? (
-                      <span className="chip-medal" role="img" aria-label={PLACE_NAMES[place - 1]}>
-                        {MEDALS[place - 1]}
-                      </span>
+                    if (place) {
+                      return (
+                        <span
+                          className={`chip-medal${settled ? ' reserved' : ''}`}
+                          role="img"
+                          aria-label={PLACE_NAMES[place - 1]}
+                        >
+                          {MEDALS[place - 1]}
+                        </span>
+                      );
+                    }
+                    // Round 1 holds the slot open even where there is no medal
+                    // yet, so the one that lands as a seat goes out does not
+                    // widen the chip under it.
+                    return settled ? (
+                      <span className="chip-medal reserved" aria-hidden="true" />
                     ) : null;
                   })()
                 : (winsAtStart.get(p.id) ?? 0) > 0 && (
