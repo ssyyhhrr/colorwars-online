@@ -488,10 +488,16 @@ export default function Game({
     banner = `${myTurn ? 'Your turn' : `${current?.name}'s turn`} — premove set, tap it again to cancel`;
   } else if (game.phase === 'placement') {
     banner = myTurn
-      ? 'Your turn — place your starting circle on any empty square'
+      ? // The instruction only while it can be followed; see the note below.
+        `Your turn${holding ? '' : ' — place your starting circle on any empty square'}`
       : `${current?.name} is placing their starting circle…`;
   } else if (myTurn) {
-    banner = 'Your turn — tap one of your circles';
+    // The turn is held on the mover until the board has finished showing their
+    // move, so this now covers the window where they have already played and
+    // their own chain is still crossing the screen — seconds of it, on a long
+    // one. Saying whose turn it is stays right through all of that; telling them
+    // to tap does not, since the board is refusing taps for exactly as long.
+    banner = `Your turn${holding ? '' : ' — tap one of your circles'}`;
   } else {
     banner = `${current?.name}'s turn`;
   }
