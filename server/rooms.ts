@@ -7,6 +7,7 @@ import {
   abandonPlayer,
   applyMove,
   createGame,
+  isEnded,
   restorePlayer,
   seatOf,
 } from '../shared/game';
@@ -118,8 +119,23 @@ interface RoomPlayer {
    * A grace period that simply ran out is deliberately not this. The table
    * waited a full minute for them and nobody moved in it, so there is nothing
    * to undo; see `restorePlayer`.
+   *
+   * Per game, and cleared by `dealRound` for everyone: being out of a game is
+   * only ever out of that game. What outlives one is `leftForGood`.
    */
   forfeited: boolean;
+  /**
+   * They gave this seat up rather than losing it: they walked out of a game on
+   * purpose, or the host removed them from one.
+   *
+   * Kept apart from `forfeited` because the two are refused for opposite
+   * reasons and over different spans. `forfeited` says the game put them out —
+   * the clock, or a second drop the table would not wait through — and that is
+   * true of one game only, so it stops meaning anything the moment that game
+   * ends. This says the seat is not theirs any more at all, and no later board
+   * hands it back: a walkout is a decision, and a kick has to stick.
+   */
+  leftForGood: boolean;
   /** Games won in this room. Reset by nothing; it goes when the seat goes. */
   wins: number;
   /** Games won in a row here. Any game they do not win puts it back to zero. */
@@ -454,8 +470,53 @@ function clearDisconnects(room: Room): void {
   room.disconnects.clear();
 }
 
+/**
+ * Why this token may not have its seat back, or null if it may.
+ *
+ * Both refusals are about a game in progress: one says the table gave up on
+ * them, the other that the board has moved on since they went. Neither means
+ * anything once that game is over — there is no board left to come back to, the
+ * next one deals them in like anybody else, and the seat they are asking after
+ * is simply a chair in a room.
+ *
+ * Scoped rather than cleared seat by seat because there is no one site where a
+ * game ends: a move, a flag, a walkout and a grace period running out all reach
+ * it, which is the same reason `resultRecorded` exists. Asking whether the game
+ * is still being played is one question with one answer, wherever it is asked
+ * from.
+ *
+ * Left unscoped, this was what cost a cup entrant their seat for refreshing
+ * between rounds: the client is deliberate about not arguing with a refusal, so
+ * it threw its token away, and `nextRound` then struck out the seat it found
+ * with nobody on the end of it. A player who touched nothing stayed in the cup;
+ * one who reloaded the page was evicted from it. The rule the scoping must not
+ * loosen — that walking out is not something a rejoin can undo — is carried by
+ * `leftForGood` instead, which says the seat was given up rather than lost.
+ */
+function rejoinRefusal(room: Room, player: RoomPlayer): string | null {
+  // Whatever the room is doing. They chose to give the seat up, or the host
+  // took it off them, and no later board hands it back.
+  if (player.leftForGood) return 'You are out of this game';
+  const playing = room.status === 'ingame' && room.game !== null && !isEnded(room.game);
+  if (!playing) return null;
+  if (player.forfeited) return 'You are out of this game';
+  if (player.leftAtMove !== null && player.leftAtMove !== room.moves) {
+    return 'The game moved on without you';
+  }
+  return null;
+}
+
 function gameUpdate(room: Room, partial: Omit<GameUpdate, 'game' | 'pauses' | 'hostId'>): GameUpdate {
   settleClock(room);
+  // A grace period only ever holds up a game in progress, and there is no
+  // longer one — so nobody is being waited for, and the list riding out with
+  // this update says so. Here rather than at whichever path ended the game,
+  // for the reason `rejoinRefusal` gives: there is no such single path. Left
+  // running, one of these timers outlives its own game and fires
+  // `resolveAbandon` into a finished board a minute later, announcing that
+  // somebody walked out of a game that was already over — very often the player
+  // who had just won it.
+  if (room.game?.phase === 'ended') clearDisconnects(room);
   return {
     ...partial,
     game: room.game!,
@@ -967,6 +1028,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       leftAtMove: null,
       paused: false,
       forfeited: false,
+      leftForGood: false,
       wins: 0,
       streak: 0,
     };
@@ -1003,6 +1065,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       leftAtMove: null,
       paused: false,
       forfeited: false,
+      leftForGood: false,
       wins: 0,
       streak: 0,
     };
@@ -1075,6 +1138,17 @@ export function registerHandlers(io: Server, socket: Socket): void {
     const token = typeof payload?.token === 'string' ? payload.token : '';
     const player = token ? room?.players.find((p) => p.token === token) : undefined;
     if (!room || !player) return cb({ ok: false, error: 'Room not found' });
+    // Before anything is touched, and in particular before the probe below has
+    // emptied the chair on this claim's behalf. A refusal that has already put
+    // the seat down cannot pick it up again: it returns without the broadcast,
+    // the empty-room check or the lobby removal an ordinary departure runs, and
+    // the connection it hung up on cannot cover for it either — its own
+    // departure is a deliberate no-op once the seat has stopped pointing at it.
+    // The room was left with a seat nobody is in that everybody still reads as
+    // connected, so nothing ever emptied it and it stayed in memory, holding
+    // its code, for the life of the process.
+    const refusal = rejoinRefusal(room, player);
+    if (refusal) return cb({ ok: false, error: refusal });
     // The connection asking is already the one in the chair. A client asks on
     // every fresh connection, and a tab whose connect effect runs twice asks
     // twice on the same one, so this is an ordinary question with an ordinary
@@ -1135,6 +1209,13 @@ export function registerHandlers(io: Server, socket: Socket): void {
       // So leave the seat exactly as it is and let the ordinary machinery have
       // it. There is nobody left to answer, hence no `cb`.
       if (!socket.connected) return;
+      // Asked again on the far side of the probe, and still before the seat is
+      // put down: waiting on it is real time, and a game does not stop for it.
+      // The board can have moved on, or the table given up on this seat, in the
+      // seconds it took to knock — and a claim that was good when it arrived is
+      // not one now.
+      const moved = rejoinRefusal(room, player);
+      if (moved) return cb({ ok: false, error: moved });
       // The seat lets go of the old connection before the connection is cut, so
       // that its departure is a no-op: `handleDeparture` only acts for a socket
       // the seat still points at, and this is one connection replacing another
@@ -1142,17 +1223,9 @@ export function registerHandlers(io: Server, socket: Socket): void {
       player.socketId = null;
       holder?.disconnect(true);
     }
-    // Their own seat, but not one there is any coming back to.
-    if (player.forfeited) {
-      return cb({ ok: false, error: 'You are out of this game' });
-    }
-    // The board has to be exactly as they left it. While the game is paused
-    // for them nobody can move, so coming back inside the grace period always
-    // works; once play has resumed without them, the first move shuts the door.
-    if (player.leftAtMove !== null && player.leftAtMove !== room.moves) {
-      return cb({ ok: false, error: 'The game moved on without you' });
-    }
-
+    // Whether this seat is theirs to come back to was settled above, before the
+    // probe and again after it; see `rejoinRefusal`. From here the seat is being
+    // handed over.
     if (!alreadyOurs) releaseCurrentMembership();
     player.socketId = socket.id;
     player.leftAtMove = null;
@@ -1463,6 +1536,10 @@ export function registerHandlers(io: Server, socket: Socket): void {
       // the abandon takes them out of `room.disconnects`, and this branch with
       // it.
       target.forfeited = true;
+      // The host removing somebody is not the game putting them out, and it has
+      // to outlive the game the way a walkout does — otherwise the next board
+      // deals them straight back in.
+      target.leftForGood = true;
       // Out of the game is out of the cup: struck now rather than at the next
       // deal, so the leaderboard greys them the moment the host does it.
       room.tournament?.gone.add(target.id);
@@ -1607,6 +1684,9 @@ export function registerHandlers(io: Server, socket: Socket): void {
       // and back into would be a free pass at whichever turn it was.
       abandonPlayer(game, seat);
       player.forfeited = true;
+      // And not only out of this game: they gave the seat up rather than losing
+      // it, so no board after this one hands it back either.
+      player.leftForGood = true;
       // Abandoning hands the turn on, and it may have landed on somebody who
       // is away and out of grace — with no timer left to ever free it.
       dropAwayPlayers(room);

@@ -720,12 +720,20 @@ export default function App() {
     if (!silent) play('move');
   };
 
+  /**
+   * The move on screen has not finished crossing the board. Everything the
+   * state that arrived with it says about whose turn it is — and about the game
+   * being over, and about where the cup now stands — is ahead of what anyone is
+   * looking at.
+   *
+   * Out here rather than inside the background below because the room tag needs
+   * the same answer: a cup that ends level flips to its decider the instant the
+   * final round is scored, which is seconds before the board gets there.
+   */
+  const holding = moveEvent !== null && settledSeq < moveEvent.seq;
+
   let pageBg = NEUTRAL_PAGE;
   if (screen === 'game' && game) {
-    // The move on screen has not finished crossing the board. Everything the
-    // state that arrived with it says about whose turn it is — and about the
-    // game being over — is ahead of what anyone is looking at.
-    const holding = moveEvent !== null && settledSeq < moveEvent.seq;
     if (holding) {
       // The mover's colour for as long as their move owns the board, which is
       // what the callout's halo has always assumed — and what stops the page
@@ -778,9 +786,15 @@ export default function App() {
             {room.mapShapeId !== DEFAULT_SHAPE_ID && ` · ${mapShapeLabel(room.mapShapeId)}`}
             {/* Where in the cup this board is, for the same reason: it is the
                 thing that says this game is not the whole story. A decider sits
-                outside the count, so it is named rather than numbered. */}
+                outside the count, so it is named rather than numbered — but not
+                until the board has finished showing the move that called for it.
+                The server flips the flag as it scores the final round, which is
+                while the cascade that decided it is still crossing the screen,
+                and a tag reading Decider is a tag saying the cup just ended
+                level. A decider holds the round count where it was, so the
+                numbered form is exactly the label that was up a moment ago. */}
             {room.tournament &&
-              (room.tournament.decider
+              (room.tournament.decider && !holding
                 ? ' · Decider'
                 : ` · Round ${room.tournament.round}/${room.tournament.rounds}`)}
             {room.timeControlId && ` · ${timeControlLabel(room.timeControlId)}`}

@@ -370,16 +370,25 @@ export default function Game({
    * `winsAtStart` — but `Game` stays mounted from one round to the next, so this
    * one has to be re-frozen by hand rather than by remounting.
    *
-   * Keyed on the round rather than on the standings themselves: `standings` is
-   * rewritten the instant a round is decided, which is while the cascade that
-   * decided it is still crossing the board. Re-freezing only when the round
-   * changes is what keeps a chip from naming the round's winner ahead of it.
+   * Keyed on a board actually being dealt rather than on anything the standings
+   * say about themselves. `standings` is rewritten the instant a round is
+   * scored, which is while the cascade that decided it is still crossing the
+   * board, so re-freezing on any of that would put the round's result on the
+   * chips ahead of the board — which is the whole thing the freeze is for.
+   *
+   * The round number alone is not that signal either: a decider is dealt with
+   * the count held where it was, so keying on the round would leave the decider
+   * wearing the medals of the round before it, and keying on the decider flag
+   * as well re-froze at scoring time — the very moment being guarded against.
+   * A board being dealt is the one event that means "these are the standings
+   * this round is played from", and the draw for who opens is how it arrives.
    */
   const [frozen, setFrozen] = useState<TournamentStanding[]>(() => tournament?.standings ?? []);
   useEffect(() => {
+    if (!revealing) return;
     setFrozen(tournament?.standings ?? []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tournament?.round, tournament?.decider]);
+  }, [revealing]);
 
   /**
    * When the leaderboard's countdown was handed to us. `nextIn` is a duration
