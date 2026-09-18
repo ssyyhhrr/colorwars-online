@@ -647,12 +647,14 @@ export default function Game({
           </div>
         )}
 
-        {/* Between rounds the dim covers the board and nothing else — no `page`,
-            exactly as the pause overlay above — so the chips with their fresh
-            medals, the room tag and Leave all stay live above it. A cup is not
-            over, and it should not read as though it were. */}
+        {/* Between rounds the card covers the whole window, the same way the
+            cup's end does: until the next board is dealt the result is the only
+            thing there is to look at, so the chips and their fresh medals go
+            under the dim with everything else. That dim covers the top row's
+            Leave, so the card carries its own — nobody is held in a cup for a
+            countdown they have decided not to wait out. */}
         {showResult && tournament && !tournament.finished && (
-          <div className="overlay" role="dialog" aria-modal="true">
+          <div className="overlay page" role="dialog" aria-modal="true">
             <div className="overlay-card">
               {/* A decider is always the board still to come, never the one
                   behind this card: once one has been played the cup is over and
@@ -687,12 +689,16 @@ export default function Game({
                   Start now
                 </button>
               )}
+              <button className="btn subtle" onClick={onLeave}>
+                Leave
+              </button>
             </div>
           </div>
         )}
 
-        {/* The cup's end, on the full-window card a single game ends on: it is
-            an ending, and it reads as one. */}
+        {/* The cup's end, on the same full-window card a single game ends on,
+            with the lobby rather than a countdown behind it: it is an ending,
+            and it reads as one. */}
         {showResult && tournament && tournament.finished && (
           <div className="overlay page" role="dialog" aria-modal="true">
             <div className="overlay-card">
