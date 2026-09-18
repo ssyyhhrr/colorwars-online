@@ -49,10 +49,17 @@ textarea {
 
      Width is still a hard fit. Vertical scrolling is a nuisance; a grid you
      have to scroll sideways to see cannot be played at all. The last term is
-     this element's own padding: without it the value can exceed the space
-     available, and the board — a flex item — quietly shrinks to fit while the
-     row above, sized on the cross axis, does not. */
-  --board: min(620px, 94vw, calc(100vw - 32px));
+     this element's own content width, read from layout rather than from the
+     viewport: without it the value can exceed the space available, and the
+     board — a flex item — quietly shrinks to fit while the row above, sized on
+     the cross axis, does not. See the note on `container-type` below. */
+  --board: min(620px, 94vw, 100cqw);
+  /* The board's hard width cap is read off this element's laid-out width
+     (`100cqw` above) rather than off `100vw`. iOS Safari can keep landscape's
+     viewport units after the phone is turned back to portrait, and a board
+     sized from them stayed 620px wide inside a 390px page. Layout is always
+     current, so this cap is too. */
+  container-type: inline-size;
   min-height: 100%;
   display: flex;
   flex-direction: column;
@@ -2576,7 +2583,7 @@ textarea {
    width-sized board would be twice the height of the screen. */
 @media (max-width: 480px) and (pointer: coarse) {
   .app {
-    --board: min(96vw, 56vh, calc(100vw - 32px));
+    --board: min(96vw, 56vh, 100cqw);
   }
 }
 
