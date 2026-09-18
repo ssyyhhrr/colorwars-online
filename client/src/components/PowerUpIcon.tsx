@@ -13,9 +13,9 @@ import type { PowerUpKind } from '../../../shared/powerups';
  *
  * They are told apart by silhouette and orientation rather than by detail,
  * which is what survives at that size: one vertical hard-angled bolt, four
- * diagonal chevrons, one curved arrow, three rounded tongues, a ring with axis
- * ticks, and the only horizontal mark in the set. Two stroke weights, one fill,
- * no gradients.
+ * diagonal chevrons, one curved arrow, a flame with a hollow core, a ring with
+ * axis ticks, and the only horizontal mark in the set. Two stroke weights, one
+ * fill, no gradients.
  *
  * Everything is `currentColor`, so the cell decides the colour — a marker can
  * never read as somebody's circle — and the firing animation can recolour the
@@ -43,14 +43,17 @@ const GLYPHS: Record<PowerUpKind, ReactNode> = {
       </g>
     </g>
   ),
-  // Spread: three rounded tongues rising. The pair to check against `overload`
-  // — both vertical, both filled — and they separate on rounded against hard.
+  // Spread: a single flame with a tongue breaking off its side and a hollow at
+  // its core. The hollow is what makes it read as fire rather than water: three
+  // plain teardrops, the first drawing, were read as droplets once they were
+  // flat ink. The pair to check against `overload` — both vertical, both
+  // filled — and they separate on curved-and-hollow against hard-and-solid.
   wildfire: (
-    <g fill="currentColor">
-      <path d="M12 2.6c3.1 4.2 4.6 7 4.6 9.4a4.6 4.6 0 1 1-9.2 0c0-2.4 1.5-5.2 4.6-9.4z" />
-      <path d="M5.6 10.4c1.9 2.6 2.8 4.3 2.8 5.8a2.8 2.8 0 1 1-5.6 0c0-1.5.9-3.2 2.8-5.8z" />
-      <path d="M18.4 10.4c1.9 2.6 2.8 4.3 2.8 5.8a2.8 2.8 0 1 1-5.6 0c0-1.5.9-3.2 2.8-5.8z" />
-    </g>
+    <path
+      fill="currentColor"
+      fillRule="evenodd"
+      d="M12.4 1.8C13 5.4 18.6 8 18.6 14.2A6.6 6.6 0 0 1 5.4 14.2C5.4 11 6.9 8.8 8.6 7.4 8.5 9.6 9.3 11 10.5 11.6 10 8 10.8 4.6 12.4 1.8ZM12 13C13 14.5 14.6 15.6 14.6 17.5A2.6 2.6 0 0 1 9.4 17.5C9.4 16 10.7 14.8 12 13Z"
+    />
   ),
   // A blast outward. Deliberately not a solid dark disc, which would read as
   // one of the holes a cut-out map draws — check it on a donut board.
