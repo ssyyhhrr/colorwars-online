@@ -1,4 +1,5 @@
 import { PLAYER_COLORS, colorFor } from '../../../shared/colors';
+import { gridSizeFor } from '../../../shared/game';
 import { MAP_SHAPES, mapShapeLabel, playableMask } from '../../../shared/mapShapes';
 import { TIME_CONTROLS, timeControlLabel } from '../../../shared/timeControls';
 import { TOURNAMENT_ROUNDS, tournamentLabel } from '../../../shared/tournament';
@@ -8,34 +9,36 @@ import { copyText } from '../clipboard';
 import MiniBoard, { type MiniFrame } from './MiniBoard';
 
 /**
- * How wide every preview is drawn, whatever the room would actually deal.
+ * The masks, drawn as bare boards, cached per shape and width at module scope.
  *
- * Nine because it is the one width every shape has a mask for, the heart
- * included. Fixed rather than the size this room would deal, so the six tiles
- * do not reshuffle themselves as people join and leave — the picker is about
- * which silhouette you want, and the board's width is the player count's
- * business, not the host's.
+ * A tile is drawn at the width this room would actually deal, so the six of
+ * them do reshuffle as people join and leave — that is wanted. The tile is a
+ * picture of the board you are about to play on, and a picture that moves is
+ * better than a picture of a different board: the heart is drawn per size and
+ * the cross's arms fatten at eleven, so a fixed width would show several shapes
+ * as something the room would never deal.
+ *
+ * Cached so a frame array keeps the same identity across renders — `MiniBoard`
+ * only starts its animation loop when there is more than one frame, and a fresh
+ * array every render would restart its effect for nothing. `playableMask` is
+ * memoised itself, so the cost this saves is identity, not the mask.
  */
-const PREVIEW_SIZE = 9;
+const previews = new Map<string, MiniFrame[]>();
 
-/**
- * The masks, drawn as bare boards. Built once at module scope: they are a pure
- * function of the shape and never change, and `MiniBoard` only starts its
- * animation loop when there is more than one frame — so a single frame here is
- * a still picture with no timer behind it.
- */
-const PREVIEWS: Record<string, MiniFrame[]> = Object.fromEntries(
-  MAP_SHAPES.map((shape) => [
-    shape.id,
-    [
-      playableMask(shape.id, PREVIEW_SIZE).map((row) =>
-        row.map((playable) =>
-          playable ? { color: null, dots: 0 } : { color: null, dots: 0, void: true },
-        ),
+function previewFrames(shapeId: string, size: number): MiniFrame[] {
+  const key = `${shapeId}:${size}`;
+  const cached = previews.get(key);
+  if (cached) return cached;
+  const built: MiniFrame[] = [
+    playableMask(shapeId, size).map((row) =>
+      row.map((playable) =>
+        playable ? { color: null, dots: 0 } : { color: null, dots: 0, void: true },
       ),
-    ] as MiniFrame[],
-  ]),
-);
+    ),
+  ];
+  previews.set(key, built);
+  return built;
+}
 
 export default function Lobby({
   room,
@@ -238,7 +241,11 @@ export default function Lobby({
         {isHost ? (
           /* Six tiles in two rows of three, the same grid the clock uses. Each
              one is the mask itself rather than a drawing of it, so a shape can
-             never be previewed as something it no longer is. */
+             never be previewed as something it no longer is — and it is the
+             mask at the width this room would deal, so the tile is the board
+             this table would get rather than some other table's. Each tile
+             fills the same box, so a narrower board simply gets fatter
+             squares, exactly as the real board does. */
           <div className="map-row" role="group" aria-labelledby="map-pick-label">
             {MAP_SHAPES.map((shape) => (
               <button
@@ -249,7 +256,7 @@ export default function Lobby({
                 onClick={() => onMapShape(shape.id)}
               >
                 <MiniBoard
-                  frames={PREVIEWS[shape.id]}
+                  frames={previewFrames(shape.id, gridSizeFor(room.players.length, shape.id))}
                   label={shape.label}
                   className="preview"
                   decorative

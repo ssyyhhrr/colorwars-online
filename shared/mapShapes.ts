@@ -30,6 +30,12 @@ export interface MapShape {
  * The heart is drawn rather than derived — no short formula gives a shape that
  * reads as a heart at every width it can be dealt at. One table per size, and
  * only the three sizes its ladder can reach.
+ *
+ * The three drawings are the same family, so the silhouette reads the same
+ * however wide the room deals it: a notch between two lobes, then a solid body,
+ * then a taper through the odd widths down to a single square tip. Every
+ * drawing fills its box — as many rows as the board is wide, each row as long —
+ * because `mask` indexes the table directly and a short row reads as nothing.
  */
 const HEART: Record<number, string[]> = {
   7: [
@@ -43,6 +49,7 @@ const HEART: Record<number, string[]> = {
   ],
   9: [
     '.##...##.',
+    '####.####',
     '#########',
     '#########',
     '#########',
@@ -50,10 +57,10 @@ const HEART: Record<number, string[]> = {
     '..#####..',
     '...###...',
     '....#....',
-    '....#....',
   ],
   11: [
     '.###...###.',
+    '#####.#####',
     '###########',
     '###########',
     '###########',
@@ -62,7 +69,6 @@ const HEART: Record<number, string[]> = {
     '..#######..',
     '...#####...',
     '....###....',
-    '.....#.....',
     '.....#.....',
   ],
 };
