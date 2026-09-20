@@ -7,7 +7,6 @@ import {
   abandonPlayer,
   applyMove,
   createGame,
-  isEnded,
   restorePlayer,
   seatOf,
 } from '../shared/game';
@@ -473,36 +472,41 @@ function clearDisconnects(room: Room): void {
 /**
  * Why this token may not have its seat back, or null if it may.
  *
- * Both refusals are about a game in progress: one says the table gave up on
- * them, the other that the board has moved on since they went. Neither means
- * anything once that game is over — there is no board left to come back to, the
- * next one deals them in like anybody else, and the seat they are asking after
- * is simply a chair in a room.
+ * A seat lost to a dropped connection is always reclaimable, whatever the room
+ * is doing. Mid-round or between rounds, knocked out or still playing, the chair
+ * is theirs to walk back into — a closed tab, a backgrounded app and a lost
+ * signal are all the same accident, and answering one of them with "the game
+ * moved on without you" leaves the player watching from the outside and, in a
+ * cup, struck out of it by the next deal.
  *
- * Scoped rather than cleared seat by seat because there is no one site where a
- * game ends: a move, a flag, a walkout and a grace period running out all reach
- * it, which is the same reason `resultRecorded` exists. Asking whether the game
- * is still being played is one question with one answer, wherever it is asked
- * from.
+ * What a return does *not* do is undo the round. Whether the seat comes back to
+ * life — as opposed to coming back grey, out of this game but in the room for
+ * the next one — is decided where the seat is handed over, by `restorePlayer`
+ * and the `mayRestore` guard above it in `room:rejoin`. That is the right place
+ * for it: it can read the board, and it can hand back a seat without having to
+ * turn the player away from the room to do it. Refusing here would be a far
+ * blunter instrument, and the loophole it was guarding — dropping out of a turn
+ * and reappearing once the board has moved in your favour — is closed just as
+ * firmly by refusing to restore.
  *
- * Left unscoped, this was what cost a cup entrant their seat for refreshing
- * between rounds: the client is deliberate about not arguing with a refusal, so
- * it threw its token away, and `nextRound` then struck out the seat it found
- * with nobody on the end of it. A player who touched nothing stayed in the cup;
- * one who reloaded the page was evicted from it. The rule the scoping must not
- * loosen — that walking out is not something a rejoin can undo — is carried by
- * `leftForGood` instead, which says the seat was given up rather than lost.
+ * So the one refusal left is the seat that was given up rather than lost. A
+ * walkout is a decision and a kick has to stick; see `leftForGood`.
+ *
+ * Kept as a function for a single check because it is the named place both of
+ * the asks in `room:rejoin` go through — before the probe and again after it,
+ * since a host can kick during the wait.
+ *
+ * The refusals this used to make were what cost a cup entrant their seat for
+ * refreshing between rounds: the client is deliberate about not arguing with a
+ * refusal, so it threw its token away, and `nextRound` then struck out the seat
+ * it found with nobody on the end of it. A player who touched nothing stayed in
+ * the cup; one who reloaded the page was evicted from it. That is the shape of
+ * every refusal added here, which is why there is only one.
  */
 function rejoinRefusal(room: Room, player: RoomPlayer): string | null {
   // Whatever the room is doing. They chose to give the seat up, or the host
   // took it off them, and no later board hands it back.
   if (player.leftForGood) return 'You are out of this game';
-  const playing = room.status === 'ingame' && room.game !== null && !isEnded(room.game);
-  if (!playing) return null;
-  if (player.forfeited) return 'You are out of this game';
-  if (player.leftAtMove !== null && player.leftAtMove !== room.moves) {
-    return 'The game moved on without you';
-  }
   return null;
 }
 
@@ -1227,6 +1231,12 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // probe and again after it; see `rejoinRefusal`. From here the seat is being
     // handed over.
     if (!alreadyOurs) releaseCurrentMembership();
+    // Whether anything has happened since they went. Read before it is wiped
+    // below: a seat is only handed back to life on a board that is exactly as
+    // they left it, and never to somebody the table has already given up on —
+    // otherwise dropping out and back in would be a way of skipping a turn.
+    const unmoved = player.leftAtMove === null || player.leftAtMove === room.moves;
+    const mayRestore = unmoved && !player.forfeited;
     player.socketId = socket.id;
     player.leftAtMove = null;
     // Back inside the minute: the seat that was being kept for them is theirs
@@ -1242,12 +1252,14 @@ export function registerHandlers(io: Server, socket: Socket): void {
       clearTimeout(entry.timer);
       room.disconnects.delete(player.id);
     }
-    // Their grace may already have run out and greyed their circles. Nothing
-    // has happened since, so hand them back.
+    // Their grace may already have run out and greyed their circles. If nothing
+    // has happened since, hand them back; if the game moved on, they sit the
+    // rest of it out in their own chair — grey, like anybody else knocked out —
+    // and the next board deals them in.
     let restored = false;
     if (room.game) {
       const seat = seatOf(room.game, player.id);
-      if (seat >= 0) restored = restorePlayer(room.game, seat);
+      if (seat >= 0 && mayRestore) restored = restorePlayer(room.game, seat);
       // Play is about to resume. If the turn is sitting on somebody else who
       // is away, move past them rather than handing back a stuck board.
       dropAwayPlayers(room);
@@ -1461,8 +1473,9 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // is not playing chaos mode.
     const outcome = applyMove(room.game, seat, r, c, { rand: randomInt, chaos: CHAOS_RULES });
     if (!outcome.ok) return reply({ ok: false, error: outcome.error });
-    // Anyone who dropped out before this point has now missed something and
-    // can no longer come back.
+    // Anyone who dropped out before this point has now missed something, so
+    // their seat can no longer be handed back to them alive — they may still
+    // walk back into it, grey, and play the next board.
     room.moves += 1;
     // A finished move buys its increment back.
     if (room.game.clock && room.timeControl) {

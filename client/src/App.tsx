@@ -432,9 +432,10 @@ export default function App() {
           }
           clearSession();
           setScreen((s) => (s === 'home' ? s : 'home'));
-          // Say why. Being turned away because the game carried on without you
-          // is a rule, not a fault, and silently landing back on the home
-          // screen looks like the app lost your seat.
+          // Say why. Being turned away — they gave this seat up, or the host
+          // took it off them, or the room has gone — is a rule, not a fault,
+          // and silently landing back on the home screen looks like the app
+          // lost your seat.
           if (res?.error) showToast(res.error);
           // Their seat is gone, but the link in the address bar still points
           // at the room — so offer the next best thing and watch from there.
@@ -454,6 +455,19 @@ export default function App() {
         if (res.game) {
           setGame(res.game);
           setScreen('game');
+          // Back in their own chair, but the game went on without them: say so,
+          // or a grey chip with no explanation reads as the app having lost
+          // their seat. A cup says the next round is still theirs, because it
+          // is — the seat they just reclaimed is what gets dealt into it.
+          const mine = res.game.players.find((p: any) => p.id === res.playerId);
+          if (mine && mine.status !== 'active' && res.game.phase !== 'ended') {
+            const cup = res.room.tournament;
+            showToast(
+              cup && !cup.finished
+                ? "You're out of this round — you'll play the next one"
+                : "You're out of this game",
+            );
+          }
         } else {
           setGame(null);
           setScreen('lobby');

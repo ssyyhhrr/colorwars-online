@@ -809,6 +809,8 @@ async function main() {
   await seatFreedMidProbeChecks();
   await abortChecks();
   await kickChecks();
+  await cupReturnChecks();
+  await singleGameReturnChecks();
   await portChecks();
 
   console.log(failures === 0 ? '\nE2E PASSED' : `\n${failures} FAILURES`);
@@ -1412,8 +1414,21 @@ async function freePassChecks() {
   game = (await goneP).game;
   check('a second drop is not waited for', game.currentTurn !== dropper);
   const backC = io(URL);
-  const refusedB = await emitAck(backC, 'room:rejoin', { code, token: tokens[dropper] });
-  check('and that seat cannot be reclaimed either', !refusedB.ok, refusedB.error);
+  const reclaimed = await emitAck(backC, 'room:rejoin', { code, token: tokens[dropper] });
+  // A drop is an accident however many times it happens, so the chair is still
+  // theirs to walk back into — grey, with the turn already handed past it. What
+  // they do not get is the board put back the way they left it, which is what
+  // would make dropping out a free way of skipping a turn.
+  check(
+    'a second drop can take the seat back, but stays out of this game',
+    reclaimed.ok &&
+      reclaimed.restored === false &&
+      reclaimed.game.players[dropper].status === 'abandoned' &&
+      reclaimed.game.currentTurn !== dropper,
+    reclaimed.ok
+      ? `${reclaimed.game.players[dropper].status}, restored ${reclaimed.restored}`
+      : reclaimed.error,
+  );
   check('the game carried on without either of them', game.phase === 'playing');
 
   for (const s of [...joins, watch, backA, backB, backC]) s.disconnect();
@@ -1760,6 +1775,184 @@ async function kickChecks() {
   );
 
   for (const s of [host, cal, bea2, watcher]) s.disconnect();
+}
+
+/**
+ * Three players, one of whom drops the way a phone drops — once, then again
+ * with no wait left — and comes back to a board that has moved on without them.
+ *
+ * Shared by the cup and the single game below, which differ only in what the
+ * room does once the round is over. It asserts nothing itself: what the return
+ * has to mean is the thing each caller is here to check, and a helper printing
+ * the same lines twice would say it twice and prove it once.
+ *
+ * Everything is read from the host socket. It is in the room for all of it and
+ * is never the one dropping, so the updates reach it in the order they were
+ * sent; a wait rotated between sockets can be handed an earlier update and
+ * leave the state a move behind.
+ */
+async function movedOnRound(rounds: number | null, names: [string, string, string]) {
+  const host = io(URL);
+  const out = io(URL);
+  const rest = io(URL);
+  const made = await emitAck(host, 'room:create', { name: names[0] });
+  const code: string = made.code;
+  const outJoin = await emitAck(out, 'room:join', { code, name: names[1] });
+  const restJoin = await emitAck(rest, 'room:join', { code, name: names[2] });
+  const entries = [
+    { sock: host, playerId: made.playerId, token: made.token },
+    { sock: out, playerId: outJoin.playerId, token: outJoin.token },
+    { sock: rest, playerId: restJoin.playerId, token: restJoin.token },
+  ];
+  if (rounds !== null) {
+    const cup = await emitAck(host, 'room:tournament', { rounds });
+    if (!cup.ok) throw new Error(`could not set a ${rounds}-round cup: ${cup.error}`);
+  }
+
+  const startedP = waitFor(host, 'game:started');
+  await emitAck(host, 'game:start');
+  let game = (await startedP).game;
+  const { socks, tokens } = seating(game, entries);
+  const seatOf = (id: string) => game.players.findIndex((p: any) => p.id === id);
+  const hostSeat = seatOf(made.playerId);
+  const outSeat = seatOf(outJoin.playerId);
+  const restSeat = seatOf(restJoin.playerId);
+  await drawOver();
+
+  const playOne = async () => {
+    const seat: number = game.currentTurn;
+    const upd = waitFor(host, 'game:update', (u) => u.reason === 'move');
+    await emitAck(socks[seat], 'game:move', quietMove(game, seat));
+    const done = await upd;
+    await boardFree(done);
+    game = done.game;
+  };
+
+  // A drop only costs a seat once the turn has come round to it, so the game is
+  // walked up to theirs first.
+  while (game.currentTurn !== outSeat) await playOne();
+
+  // The first drop is waited for by the whole room, and they come back to it.
+  const pausedP = waitFor(host, 'game:update', (u) => u.reason === 'pause');
+  socks[outSeat].disconnect();
+  await pausedP;
+  const briefly = io(URL);
+  const held = await emitAck(briefly, 'room:rejoin', { code, token: tokens[outSeat] });
+  if (!held.ok) throw new Error(`a first drop was not waited for: ${held.error}`);
+
+  // Their one wait is spent, so the second is not: the table steps past the
+  // seat and greys it.
+  const goneP = waitFor(host, 'game:update', (u) => u.reason === 'abandon');
+  briefly.disconnect();
+  game = (await goneP).game;
+  if (game.players[outSeat].status !== 'abandoned') {
+    throw new Error(`a second drop left the seat ${game.players[outSeat].status}`);
+  }
+  // And the board moves on without them, which is the thing that used to make
+  // the seat unreclaimable for the rest of the game.
+  await playOne();
+
+  const back = io(URL);
+  const ret = await emitAck(back, 'room:rejoin', { code, token: tokens[outSeat] });
+
+  return {
+    code,
+    host,
+    hostId: made.playerId,
+    hostSeat,
+    outId: outJoin.playerId,
+    outSeat,
+    restSeat,
+    socks,
+    back,
+    ret,
+    game,
+    all: [host, out, rest, briefly, back],
+  };
+}
+
+/**
+ * Coming back mid-round to a cup, and being dealt into the next one.
+ *
+ * The seat is the whole point: `nextRound` strikes an entrant whose chair has
+ * nobody on the end of it, so a player turned away from a round they were
+ * already out of lost the rest of the cup for closing a tab. Letting them back
+ * into the chair — grey, out of this round, and playing the next — is what
+ * keeps a dropped connection a dropped connection rather than an exit.
+ */
+async function cupReturnChecks() {
+  console.log('\n  ..  coming back to a cup round that moved on');
+  const r = await movedOnRound(3, ['Hana', 'Gus', 'Ida']);
+
+  check('a player the round moved on without is let back into their seat', r.ret.ok, r.ret.error ?? '');
+  check(
+    'in their own chair, still out of the round',
+    r.ret.ok && r.ret.restored === false && r.ret.game.players[r.outSeat].status !== 'active',
+    r.ret.ok ? `${r.ret.game.players[r.outSeat].status}, restored ${r.ret.restored}` : '',
+  );
+  check(
+    'and the table is told they are connected again',
+    r.ret.ok && r.ret.room.players.find((p: any) => p.id === r.outId)?.connected === true,
+  );
+
+  // The round ends: Ida walks out, leaving the host the last one standing.
+  const endP = waitFor(r.host, 'game:update', (u) => u.game.phase === 'ended');
+  r.socks[r.restSeat].emit('room:leave');
+  const ended = (await endP).game;
+  check('the round is decided without them', ended.winner === r.hostSeat, `winner ${ended.winner}`);
+
+  // The host skips the leaderboard, which is the deadline this return had to
+  // beat.
+  const dealtP = waitFor(r.back, 'game:started');
+  const tableP = waitFor(r.host, 'room:update', (v) => v.tournament?.round === 2);
+  const skipped = await emitAck(r.host, 'game:nextRound');
+  check('the host deals the next round', skipped.ok, skipped.error ?? '');
+  const next = (await dealtP).game;
+  check(
+    'and the player who came back is dealt into it',
+    next.players.some((p: any) => p.id === r.outId),
+    next.players.map((p: any) => p.name).join(', '),
+  );
+  const table = await tableP;
+  const row = table.tournament.standings.find((s: any) => s.playerId === r.outId);
+  check('the cup never struck them out', row !== undefined && row.gone === false);
+  // The one who chose to go is a different matter, and still gone for good.
+  const walker = table.tournament.standings.find((s: any) => s.playerId !== r.outId && s.gone);
+  check('unlike the one who walked out', walker !== undefined);
+
+  for (const s of r.all) s.disconnect();
+}
+
+/**
+ * The same return in a single game, which has no next round to be dealt into —
+ * only the lobby everybody goes back to, and they go back to it with the room
+ * rather than being dropped from it.
+ */
+async function singleGameReturnChecks() {
+  console.log('\n  ..  the same return in a single game');
+  const r = await movedOnRound(null, ['Jo', 'Kit', 'Lev']);
+
+  check('a single game lets them back in too', r.ret.ok, r.ret.error ?? '');
+  check(
+    'out of the game, in their own chair',
+    r.ret.ok && r.ret.restored === false && r.ret.game.players[r.outSeat].status !== 'active',
+    r.ret.ok ? `${r.ret.game.players[r.outSeat].status}, restored ${r.ret.restored}` : '',
+  );
+
+  const endP = waitFor(r.host, 'game:update', (u) => u.game.phase === 'ended');
+  r.socks[r.restSeat].emit('room:leave');
+  await endP;
+
+  const lobbyP = waitFor(r.back, 'room:update', (v) => v.status === 'lobby');
+  r.host.emit('game:playAgain');
+  const lobby = await lobbyP;
+  check(
+    'and they go back to the lobby with everybody else',
+    lobby.players.some((p: any) => p.id === r.outId),
+    lobby.players.map((p: any) => p.name).join(', '),
+  );
+
+  for (const s of r.all) s.disconnect();
 }
 
 /**
