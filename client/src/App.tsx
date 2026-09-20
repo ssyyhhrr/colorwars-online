@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import type {
   GameStarted,
   GameState,
@@ -748,6 +748,59 @@ export default function App() {
     }
   }
 
+  // The room's settings one at a time rather than as a single run of text, so
+  // each can be rendered in a span that never breaks: the tag then wraps
+  // between settings instead of through the middle of `Round 1/3` or `5 | 5`.
+  // A falsy entry is a setting this room hasn't got, and is dropped.
+  const tagItems: React.ReactNode[] = room
+    ? [
+        `Room ${room.code}`,
+        // Named only when it is not the ordinary board, exactly as the clock is
+        // left off entirely when there isn't one — so a default game's tag
+        // reads as it always did.
+        room.mapShapeId !== DEFAULT_SHAPE_ID && mapShapeLabel(room.mapShapeId),
+        // Where in the cup this board is, for the same reason: it is the thing
+        // that says this game is not the whole story. A decider sits outside
+        // the count, so it is named rather than numbered — but not until the
+        // board has finished showing the move that called for it. The server
+        // flips the flag as it scores the final round, which is while the
+        // cascade that decided it is still crossing the screen, and a tag
+        // reading Decider is a tag saying the cup just ended level. A decider
+        // holds the round count where it was, so the numbered form is exactly
+        // the label that was up a moment ago.
+        room.tournament &&
+          (room.tournament.decider && !holding
+            ? 'Decider'
+            : `Round ${room.tournament.round}/${room.tournament.rounds}`),
+        room.timeControlId && timeControlLabel(room.timeControlId),
+        // Last of the rules, for the same reason it is last in the lobby: it is
+        // a modifier on all of them rather than one of the set.
+        room.chaos && 'Chaos',
+        // The eye and its count stand in for the watcher's own `· watching`:
+        // they are one of the number, so it says what the marker said and how
+        // much company they have besides, in a third of the width. Left off
+        // entirely at nought, so a game nobody is watching reads exactly as it
+        // always did. The icon is decoration — the count is read out as
+        // "N watching" from the hidden word after it.
+        room.spectators > 0 && (
+          <span className="room-watchers" title={`${room.spectators} watching`}>
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path
+                d="M1.9 12S5.6 5.9 12 5.9 22.1 12 22.1 12 18.4 18.1 12 18.1 1.9 12 1.9 12Z"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinejoin="round"
+              />
+              <circle cx="12" cy="12" r="3" fill="currentColor" />
+            </svg>
+            {room.spectators}
+            <span className="sr-only"> watching</span>
+          </span>
+        ),
+      ].filter(Boolean)
+    : [];
+
   return (
     <div
       className={`app${offline ? ' banner-shown' : ''}`}
@@ -772,54 +825,21 @@ export default function App() {
           balances the footer at the bottom rather than riding on the board. */}
       {screen === 'game' && room && (
         <div className="game-top">
-          {/* The eye and its count stand in for the watcher's own `· watching`:
-              they are one of the number, so it says what the marker said and how
-              much company they have besides, in a third of the width. Left off
-              entirely at nought, so a game nobody is watching reads exactly as it
-              always did. The icon is decoration — the count is read out as
-              "N watching" from the hidden word after it. */}
           <span className="room-tag">
-            Room {room.code}
-            {/* Named only when it is not the ordinary board, exactly as the
-                clock is left off entirely when there isn't one — so a default
-                game's tag reads as it always did. */}
-            {room.mapShapeId !== DEFAULT_SHAPE_ID && ` · ${mapShapeLabel(room.mapShapeId)}`}
-            {/* Where in the cup this board is, for the same reason: it is the
-                thing that says this game is not the whole story. A decider sits
-                outside the count, so it is named rather than numbered — but not
-                until the board has finished showing the move that called for it.
-                The server flips the flag as it scores the final round, which is
-                while the cascade that decided it is still crossing the screen,
-                and a tag reading Decider is a tag saying the cup just ended
-                level. A decider holds the round count where it was, so the
-                numbered form is exactly the label that was up a moment ago. */}
-            {room.tournament &&
-              (room.tournament.decider && !holding
-                ? ' · Decider'
-                : ` · Round ${room.tournament.round}/${room.tournament.rounds}`)}
-            {room.timeControlId && ` · ${timeControlLabel(room.timeControlId)}`}
-            {/* Last of the rules, for the same reason it is last in the lobby:
-                it is a modifier on all of them rather than one of the set. */}
-            {room.chaos && ' · Chaos'}
-            {room.spectators > 0 && (
-              <>
-                {' · '}
-                <span className="room-watchers" title={`${room.spectators} watching`}>
-                  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                    <path
-                      d="M1.9 12S5.6 5.9 12 5.9 22.1 12 22.1 12 18.4 18.1 12 18.1 1.9 12 1.9 12Z"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.9"
-                      strokeLinejoin="round"
-                    />
-                    <circle cx="12" cy="12" r="3" fill="currentColor" />
-                  </svg>
-                  {room.spectators}
-                  <span className="sr-only"> watching</span>
+            {tagItems.map((item, i) => (
+              <Fragment key={i}>
+                {/* The one place the tag is allowed to break: an ordinary space
+                    between two items that each refuse to. */}
+                {i > 0 && ' '}
+                <span className="tag-item">
+                  {item}
+                  {/* The dot belongs to the item before it, so a wrapped line
+                      ends in a separator rather than opening with one, which
+                      would read as a bullet point. */}
+                  {i < tagItems.length - 1 && ' ·'}
                 </span>
-              </>
-            )}
+              </Fragment>
+            ))}
           </span>
           <div className="top-actions">
             {/* The speaker and its track as one control: the icon stays a
@@ -891,11 +911,11 @@ export default function App() {
             {game?.phase === 'placement' &&
               playerId === hostId &&
               (!room.tournament || room.tournament.round === 1) && (
-                <button className="btn tiny danger" onClick={abortGame}>
+                <button className="btn tiny danger top-abort" onClick={abortGame}>
                   Abort
                 </button>
               )}
-            <button className="btn tiny subtle" onClick={leaveRoom}>
+            <button className="btn tiny subtle top-leave" onClick={leaveRoom}>
               Leave
             </button>
           </div>

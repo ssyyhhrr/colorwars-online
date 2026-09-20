@@ -1080,16 +1080,17 @@ textarea {
   max-width: 100%;
   padding-top: 6px;
   display: flex;
-  /* The tag carries the map's name now as well as the code and the clock, and
-     the actions beside it cannot narrow — so on a phone around 360px the row
-     no longer fits on one line and used to hang off the right, taking Leave
-     with it. It drops the actions to a second line instead, which is the one
-     thing that must never be pushed out of reach. `margin-left: auto` below
-     keeps them right-aligned once `space-between` has nothing left to space. */
-  flex-wrap: wrap;
-  row-gap: 8px;
+  /* One line always. The tag carries the map's name now as well as the code and
+     the clock, so on a phone around 360px it no longer fits beside the actions
+     — and it is the tag that gives way: it wraps its own items onto further
+     lines beside the buttons rather than sending the buttons down below it.
+     See .room-tag for how that is arranged. Top-aligned so the buttons sit
+     level with the tag's first line and stay there however many lines the tag
+     ends up taking. */
+  flex-wrap: nowrap;
+  column-gap: 8px;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
 }
 
 .room-tag {
@@ -1097,8 +1098,28 @@ textarea {
   letter-spacing: 0.08em;
   background: rgba(255, 255, 255, 0.55);
   padding: 6px 14px;
-  border-radius: 999px;
+  /* Was a 999px stadium. One line of tag is 28px tall, so this is still a full
+     pill at that height, while a tag wrapped to two or three lines comes out a
+     rounded rectangle rather than a tall capsule whose curved ends would crowd
+     the text in its corners. */
+  border-radius: 14px;
   font-size: 0.85rem;
+  /* A zero basis with min-content as the floor: when the row works out what
+     fits, the tag counts for no more than its widest single item, so the
+     buttons keep their place on the first line until even that much will not
+     go beside them. It then grows back towards its natural width, capped at
+     max-content so a tag of just a room code still hugs its text instead of
+     stretching across to the buttons. */
+  flex: 1 1 0;
+  min-width: min-content;
+  max-width: max-content;
+}
+
+/* One setting per span, never split: the tag breaks only between them, at the
+   space after each ` ·`. That is what keeps `Round 1/3`, `5 | 5` and `3 min`
+   whole, so every line of a wrapped tag can still be read at a glance. */
+.tag-item {
+  white-space: nowrap;
 }
 
 /* An inline-flex box here would take its baseline from its first flex item —
@@ -1146,11 +1167,36 @@ textarea {
    has the whole of the other side to itself. */
 .top-actions {
   display: flex;
+  /* Laid out from the right, so the first line of buttons starts at the corner.
+     With the `order`s below, Leave is always the rightmost and the topmost of
+     them: on one line the row reads volume, Abort, Leave as it always has, and
+     when the tag has been squeezed as narrow as it goes and the group still
+     will not fit, the buttons fall off the left-hand end one at a time until
+     they stand one per line — Leave, Abort, volume. Leave never leaves the
+     corner, which is the one control that must always be where it was. */
+  flex-direction: row-reverse;
+  flex-wrap: wrap;
+  /* Never grows, and shrinks only once the tag is already at its narrowest.
+     Its automatic minimum is its widest button, so it can never be squeezed
+     below one button per line. */
+  flex: 0 1 auto;
   align-items: center;
   gap: 6px;
-  /* Right-hand end of the row whether it shares a line with the tag or has
-     been wrapped onto its own. */
+  /* Right-hand end of the row even when the tag is short enough to leave slack
+     in it. */
   margin-left: auto;
+}
+
+.top-actions > .top-leave {
+  order: 1;
+}
+
+.top-actions > .top-abort {
+  order: 2;
+}
+
+.top-actions > .volume {
+  order: 3;
 }
 
 /* A tiny button carrying a mark rather than a word, so its padding is squared
