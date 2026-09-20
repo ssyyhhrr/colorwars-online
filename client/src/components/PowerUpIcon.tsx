@@ -48,11 +48,20 @@ const GLYPHS: Record<PowerUpKind, ReactNode> = {
   // plain teardrops, the first drawing, were read as droplets once they were
   // flat ink. The pair to check against `overload` — both vertical, both
   // filled — and they separate on curved-and-hollow against hard-and-solid.
+  //
+  // The hollow sits well clear of the outline's foot: the ink between its
+  // bottom arc (y 18.6) and the flame's (y 20.8) is what closes the hole, and a
+  // hairline there is a hole that leaks. At the ~16px a drop's glyph gets on an
+  // eleven-wide board those 2.2 units are a pixel and a half, which survives;
+  // the 0.7 units this was first drawn with aliased to nothing below about
+  // 20px and the hole read as a notch bitten out of the base. The hollow was
+  // lifted whole — tip and bottom together — rather than shortened, so it is
+  // still a drop rather than a circle.
   wildfire: (
     <path
       fill="currentColor"
       fillRule="evenodd"
-      d="M12.4 1.8C13 5.4 18.6 8 18.6 14.2A6.6 6.6 0 0 1 5.4 14.2C5.4 11 6.9 8.8 8.6 7.4 8.5 9.6 9.3 11 10.5 11.6 10 8 10.8 4.6 12.4 1.8ZM12 13C13 14.5 14.6 15.6 14.6 17.5A2.6 2.6 0 0 1 9.4 17.5C9.4 16 10.7 14.8 12 13Z"
+      d="M12.4 1.8C13 5.4 18.6 8 18.6 14.2A6.6 6.6 0 0 1 5.4 14.2C5.4 11 6.9 8.8 8.6 7.4 8.5 9.6 9.3 11 10.5 11.6 10 8 10.8 4.6 12.4 1.8ZM12 12.4C13 13.8 14.6 14.5 14.6 16A2.6 2.6 0 0 1 9.4 16C9.4 14.5 10.8 13.6 12 12.4Z"
     />
   ),
   // A blast outward. Deliberately not a solid dark disc, which would read as
