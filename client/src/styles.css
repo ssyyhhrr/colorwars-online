@@ -1681,12 +1681,12 @@ textarea {
 /*
  * A power-up drop waiting on an empty square, in chaos mode.
  *
- * A rainbow ring turning at the square's edge over a wash of the same colours
- * breathing underneath, so a drop reads as a prize rather than as one more mark
- * on the board. It is deliberately every colour at once: the eight player hues
- * cover the wheel, so nothing is free, and what keeps a drop from being read as
- * somebody's circle is the silhouette — a square filling the cell against a
- * round one at 80% of it — rather than the hue it once was.
+ * A rainbow ring turning at the square's edge, so a drop reads as a prize
+ * rather than as one more mark on the board. It is deliberately every colour at
+ * once: the eight player hues cover the wheel, so nothing is free, and what
+ * keeps a drop from being read as somebody's circle is the silhouette — a
+ * square filling the cell against a round one at 80% of it — rather than the
+ * hue it once was.
  *
  * Everything stays inside the cell's own box. The gap between squares is 3-6px,
  * so a bloom past the edge would land on the neighbouring circles.
@@ -1703,7 +1703,9 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #2e2b24;
+  /* The same ink as the How to Play legend and the tooltip, so the three
+     drawings of a glyph are the same drawing. */
+  color: #4a483f;
   pointer-events: none;
 }
 
@@ -1736,30 +1738,20 @@ textarea {
   animation: drop-spin 3.2s linear infinite;
 }
 
-/*
- * The centre, painted back in the square's own colour so what is left of the
- * rainbow is a ring around it. Fading this is the breathing wash — the colours
- * already turning underneath, let through and taken away again — which is why
- * the glow behind the glyph is always the stretch of ring standing over it
- * rather than a second gradient to keep in step with the first.
- *
- * Its period is deliberately not a multiple of the ring's: locked together they
- * would beat in step and read mechanical.
- */
+/* The centre, painted back in the square's own colour so what is left of the
+   rainbow is a ring around it. */
 .power::after {
   content: '';
   position: absolute;
   inset: var(--ring);
   border-radius: calc(var(--drop-r) - var(--ring));
   background: var(--tile);
-  animation: drop-breathe 2.4s ease-in-out infinite;
 }
 
 /* Above both, and sized here rather than on the glyph itself so the legend's
-   own sizing is untouched. `::after` is the marker's last child, so position
-   alone leaves the wash painting over the glyph — and at the top of its breath
-   the wash is opaque cream, which hides the glyph completely. The z-index is
-   what actually puts the ink above it. */
+   own sizing is untouched. `::after` is the marker's last child and is opaque
+   cream, so position alone leaves it painting over the glyph and hiding it
+   completely. The z-index is what actually puts the ink above it. */
 .power .power-glyph {
   position: relative;
   z-index: 1;
@@ -1779,19 +1771,9 @@ textarea {
   }
 }
 
-@keyframes drop-breathe {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.5;
-  }
-}
-
 /* A fresh drop arriving, on the beat the board comes free — so it lands rather
-   than appearing between two frames. The whole marker lands as one: ring, wash
-   and glyph are all inside this element. */
+   than appearing between two frames. The whole marker lands as one: ring,
+   centre and glyph are all inside this element. */
 .power.landing {
   animation: power-land 0.34s cubic-bezier(0.2, 0.9, 0.3, 1.4);
 }
@@ -2553,16 +2535,10 @@ textarea {
     animation: none;
   }
 
-  /* The rainbow is what says this is worth taking, so it stays; the turning and
-     the breathing go. Held at the wash's bright end rather than its dim one, so
-     the mark is no fainter than the one everybody else is looking at. */
+  /* The rainbow is what says this is worth taking, so it stays; only the
+     turning goes. */
   .power::before {
     animation: none;
-  }
-
-  .power::after {
-    animation: none;
-    opacity: 0.5;
   }
 
   /* Unlike the premove ring and the last-move ring, these go altogether. They
