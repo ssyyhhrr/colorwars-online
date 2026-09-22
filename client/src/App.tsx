@@ -94,6 +94,25 @@ function clearSession(): void {
   localStorage.removeItem(SESSION_KEY);
 }
 
+/**
+ * Forget the saved seat, but only when the seat being given up is the one it
+ * holds.
+ *
+ * There is one session key and every tab on this origin shares it, so a tab
+ * that is watching room B must not wipe the token a tab seated in room A is
+ * still relying on to reclaim its chair. Clearing unconditionally did exactly
+ * that: the watcher would lose the player their seat, silently, and the next
+ * reconnect would have nothing left to rejoin with.
+ *
+ * The same line the rejoin refusal already draws for `alreadyConnected` — the
+ * session in localStorage belongs to whichever tab is sitting in that room,
+ * and only that tab's own room leaving it is grounds to drop it.
+ */
+function clearSessionFor(code: string | null | undefined): void {
+  const held = loadSession();
+  if (code && held?.code === code) clearSession();
+}
+
 /** The shareable form of a room: visiting it joins the lobby or watches the game. */
 export function roomLink(code: string): string {
   return `${location.origin}/?room=${code}`;
@@ -197,6 +216,16 @@ export default function App() {
   useEffect(() => {
     spectatingRef.current = spectating;
   }, [spectating]);
+
+  /**
+   * The room this tab is actually in, for the same reason — the handlers that
+   * give a seat up need to name the room they are giving up, and the `room`
+   * they closed over is whatever it was when they were attached.
+   */
+  const roomCodeRef = useRef<string | null>(null);
+  useEffect(() => {
+    roomCodeRef.current = room?.code ?? null;
+  }, [room]);
 
   /**
    * Who was in the room last time we looked, kept only while the lobby is on
@@ -430,7 +459,7 @@ export default function App() {
             showToast(res.error ?? 'Already connected in another tab');
             return;
           }
-          clearSession();
+          clearSessionFor(session.code);
           setScreen((s) => (s === 'home' ? s : 'home'));
           // Say why. Being turned away — they gave this seat up, or the host
           // took it off them, or the room has gone — is a rule, not a fault,
@@ -494,7 +523,7 @@ export default function App() {
             // No seat for them (room filled up). Step out of the broadcast
             // channel too, or the next game would drag this screen along.
             socket.emit('room:leave');
-            clearSession();
+            clearSessionFor(view.code);
             resetToHome(res?.error ?? 'Could not join the next game');
             return;
           }
@@ -581,7 +610,7 @@ export default function App() {
     }
 
     function onKicked() {
-      clearSession();
+      clearSessionFor(roomCodeRef.current);
       resetToHome('You were removed from the room');
     }
 
@@ -589,7 +618,7 @@ export default function App() {
     // away. Only a watcher can still be here to hear it, and what they have on
     // screen is a board that will never change again.
     function onRoomClosed() {
-      clearSession();
+      clearSessionFor(roomCodeRef.current);
       resetToHome('That room has closed');
     }
 
@@ -707,7 +736,7 @@ export default function App() {
 
   const leaveRoom = () => {
     socket.emit('room:leave');
-    clearSession();
+    clearSessionFor(roomCodeRef.current);
     resetToHome();
   };
 
