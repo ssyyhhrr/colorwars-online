@@ -3,7 +3,7 @@ import { gridSizeFor } from '../../../shared/game';
 import { MAP_SHAPES, mapShapeLabel, playableMask } from '../../../shared/mapShapes';
 import { TIME_CONTROLS, timeControlLabel } from '../../../shared/timeControls';
 import { TOURNAMENT_ROUNDS, tournamentLabel } from '../../../shared/tournament';
-import type { RoomView } from '../../../shared/types';
+import type { LobbyPlayer, RoomView } from '../../../shared/types';
 import { roomLink } from '../App';
 import { copyText } from '../clipboard';
 import MiniBoard, { type MiniFrame } from './MiniBoard';
@@ -50,6 +50,7 @@ export default function Lobby({
   onTournament,
   onMapShape,
   onChaos,
+  onTeams,
   onLeave,
   onToast,
 }: {
@@ -62,6 +63,7 @@ export default function Lobby({
   onTournament: (rounds: number | null) => void;
   onMapShape: (id: string) => void;
   onChaos: (on: boolean) => void;
+  onTeams: (on: boolean) => void;
   onLeave: () => void;
   onToast: (msg: string) => void;
 }) {
@@ -72,6 +74,22 @@ export default function Lobby({
   const heldBy = new Map(
     room.players.filter((p) => p.id !== playerId).map((p) => [p.color, p.name]),
   );
+  /**
+   * Everybody on each colour, yourself included, in join order — and the
+   * colours in the order somebody first picked them. In team mode a colour is a
+   * team, so this is the teams.
+   */
+  const byColor = new Map<number, LobbyPlayer[]>();
+  for (const p of room.players) byColor.set(p.color, [...(byColor.get(p.color) ?? []), p]);
+  const teamSizes = [...byColor.values()].map((g) => g.length).sort((a, b) => b - a);
+  // What the table is about to play, as it is said out loud: 2v2, 2v1, 2v2v2.
+  const teamSummary = teamSizes.join('v');
+  const tooFewTeams = room.teamMode && byColor.size < 2;
+  // Openings actually going down, which is what the board is sized for: every
+  // team places as many as the biggest team has members.
+  const openings = room.teamMode
+    ? byColor.size * Math.max(1, ...teamSizes)
+    : room.players.length;
 
   const copyCode = async () => {
     if (await copyText(room.code)) onToast('Room code copied!');
@@ -84,6 +102,52 @@ export default function Lobby({
     // No clipboard access at all — at least show the link so it can be copied by hand.
     else onToast(link);
   };
+
+  const playerRow = (p: LobbyPlayer) => (
+    <li key={p.id} className={`player-row${p.connected ? '' : ' away'}`}>
+      <span className="swatch" style={{ backgroundColor: colorFor(p.color).main }} />
+      <span className="player-name">
+        {p.name}
+        {p.id === playerId && <em> (you)</em>}
+      </span>
+      {/* Only ever the host: nobody else's seat outlives their connection.
+          Said plainly, because a name sitting there greyed out with
+          nothing happening otherwise looks like a fault. */}
+      {!p.connected && <span className="away-note">disconnected</span>}
+      {/* Left of the badges, or hard right on a row that has none.
+          `.player-name` is the flex child that grows, so DOM order alone
+          puts this where it belongs in both cases. Hidden at zero: every
+          lobby starts at nothing, and a row of empty trophies before
+          anyone has played says less than no trophy at all. */}
+      {/* Two or more, never one: a "streak" of one is just a win, and the
+          trophy beside it is already saying that. Left of the trophy —
+          the run is the louder fact, and it reads first. */}
+      {p.streak >= 2 && (
+        <span
+          className="streak"
+          role="img"
+          aria-label={`${p.streak} wins in a row`}
+        >
+          🔥 {p.streak}
+        </span>
+      )}
+      {p.wins > 0 && (
+        <span
+          className="wins"
+          role="img"
+          aria-label={`${p.wins} ${p.wins === 1 ? 'win' : 'wins'} in this room`}
+        >
+          🏆 {p.wins}
+        </span>
+      )}
+      {p.id === room.hostId && <span className="badge">Host</span>}
+      {isHost && p.id !== playerId && (
+        <button className="btn tiny danger" onClick={() => onKick(p.id)}>
+          Kick
+        </button>
+      )}
+    </li>
+  );
 
   return (
     <div className="card lobby">
@@ -99,66 +163,91 @@ export default function Lobby({
         Friends with the link join in one tap — or share the code instead.
       </p>
 
-      <ul className="player-list">
-        {room.players.map((p) => (
-          <li key={p.id} className={`player-row${p.connected ? '' : ' away'}`}>
-            <span className="swatch" style={{ backgroundColor: colorFor(p.color).main }} />
-            <span className="player-name">
-              {p.name}
-              {p.id === playerId && <em> (you)</em>}
-            </span>
-            {/* Only ever the host: nobody else's seat outlives their connection.
-                Said plainly, because a name sitting there greyed out with
-                nothing happening otherwise looks like a fault. */}
-            {!p.connected && <span className="away-note">disconnected</span>}
-            {/* Left of the badges, or hard right on a row that has none.
-                `.player-name` is the flex child that grows, so DOM order alone
-                puts this where it belongs in both cases. Hidden at zero: every
-                lobby starts at nothing, and a row of empty trophies before
-                anyone has played says less than no trophy at all. */}
-            {/* Two or more, never one: a "streak" of one is just a win, and the
-                trophy beside it is already saying that. Left of the trophy —
-                the run is the louder fact, and it reads first. */}
-            {p.streak >= 2 && (
-              <span
-                className="streak"
-                role="img"
-                aria-label={`${p.streak} wins in a row`}
+      {room.teamMode ? (
+        /* Grouped by colour, so everybody — host or not — can see the teams at
+           a glance before Start: a swatch heading per team, its members under
+           it, and the split said out loud at the top. */
+        <div className="team-list">
+          <p className="team-summary">
+            {byColor.size < 2 ? `${teamSummary} — pick at least two teams` : teamSummary}
+          </p>
+          {[...byColor.entries()].map(([color, members]) => (
+            <div key={color} className="team-group">
+              <p className="team-head">
+                <span className="swatch" style={{ backgroundColor: colorFor(color).main }} />
+                {colorFor(color).name}
+              </p>
+              <ul className="player-list">{members.map(playerRow)}</ul>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <ul className="player-list">{room.players.map(playerRow)}</ul>
+      )}
+
+      {/* Between the players and the picker, because it changes what the picker
+          means: with teams on, the colour you pick is the team you are on. */}
+      <div className="team-pick">
+        <p className="pick-label" id="team-pick-label">
+          Mode
+        </p>
+        {isHost ? (
+          <div className="time-row team-row" role="group" aria-labelledby="team-pick-label">
+            {[false, true].map((on) => (
+              <button
+                key={on ? 'teams' : 'ffa'}
+                type="button"
+                aria-pressed={room.teamMode === on}
+                className={`time-opt${room.teamMode === on ? ' picked' : ''}`}
+                onClick={() => onTeams(on)}
               >
-                🔥 {p.streak}
-              </span>
-            )}
-            {p.wins > 0 && (
-              <span
-                className="wins"
-                role="img"
-                aria-label={`${p.wins} ${p.wins === 1 ? 'win' : 'wins'} in this room`}
-              >
-                🏆 {p.wins}
-              </span>
-            )}
-            {p.id === room.hostId && <span className="badge">Host</span>}
-            {isHost && p.id !== playerId && (
-              <button className="btn tiny danger" onClick={() => onKick(p.id)}>
-                Kick
+                {on ? 'Teams' : 'Free-for-all'}
               </button>
-            )}
-          </li>
-        ))}
-      </ul>
+            ))}
+          </div>
+        ) : (
+          /* Not theirs to set, but theirs to know: whether the colour they pick
+             puts them on somebody's side is the whole of the next row. */
+          <p className="team-set">{room.teamMode ? 'Teams' : 'Free-for-all'}</p>
+        )}
+      </div>
 
       {me && (
         <div className="color-pick">
           <p className="pick-label" id="color-pick-label">
-            Your colour
+            {room.teamMode ? 'Your team' : 'Your colour'}
           </p>
           {/* A group of toggles rather than a radiogroup: these are tabbed
               through one by one, and radio roles would promise the arrow-key
               behaviour that goes with them. */}
           <div className="swatch-row" role="group" aria-labelledby="color-pick-label">
             {PLAYER_COLORS.map((c, i) => {
-              const holder = heldBy.get(i);
               const mine = me.color === i;
+              if (room.teamMode) {
+                // Every colour stays pickable — picking one is joining that
+                // team — and carries how many are on it already.
+                const on = byColor.get(i) ?? [];
+                const names = on.map((p) => p.name).join(', ');
+                return (
+                  <button
+                    key={c.name}
+                    type="button"
+                    aria-pressed={mine}
+                    className={`swatch-pick${mine ? ' mine' : ''}`}
+                    style={{ backgroundColor: c.main }}
+                    onClick={() => !mine && onColor(i)}
+                    aria-label={on.length ? `${c.name} team — ${names}` : `${c.name} team`}
+                    title={on.length ? `${c.name}: ${names}` : c.name}
+                  >
+                    {on.length > 0 && (
+                      <span className="swatch-count" aria-hidden="true">
+                        {on.length}
+                      </span>
+                    )}
+                  </button>
+                );
+              }
+              const holder = heldBy.get(i);
               return (
                 <button
                   key={c.name}
@@ -256,7 +345,7 @@ export default function Lobby({
                 onClick={() => onMapShape(shape.id)}
               >
                 <MiniBoard
-                  frames={previewFrames(shape.id, gridSizeFor(room.players.length, shape.id))}
+                  frames={previewFrames(shape.id, gridSizeFor(openings, shape.id))}
                   label={shape.label}
                   className="preview"
                   decorative
@@ -301,8 +390,16 @@ export default function Lobby({
       </div>
 
       {isHost ? (
-        <button className="btn primary" disabled={room.players.length < 2} onClick={onStart}>
-          {room.players.length < 2 ? 'Waiting for players…' : 'Start game'}
+        <button
+          className="btn primary"
+          disabled={room.players.length < 2 || tooFewTeams}
+          onClick={onStart}
+        >
+          {room.players.length < 2
+            ? 'Waiting for players…'
+            : tooFewTeams
+              ? 'Pick at least two teams'
+              : 'Start game'}
         </button>
       ) : (
         <p className="waiting">Waiting for the host to start…</p>

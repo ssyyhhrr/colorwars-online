@@ -625,10 +625,16 @@ export default function App() {
       // Checked outside the branch: a player can be dropped by the same update
       // that carries a move, when the turn lands on someone already away.
       if (u.abandonedPlayer != null && u.abandonedPlayer >= 0) {
-        const who = u.game.players[u.abandonedPlayer]?.name ?? 'A player';
         // Same grey circles either way, but not the same story — being timed
         // out is something that happened to them, not something they did.
         const timedOut = u.reason === 'timeout';
+        const gone = u.game.players[u.abandonedPlayer];
+        // In teams the clock is the team's, and running out of it takes the
+        // whole team — so it is the team that is named.
+        const who =
+          timedOut && u.game.teamMode && gone
+            ? colorFor(gone.color).name
+            : (gone?.name ?? 'A player');
         // Sounded whosever seat it was, like the toast beside it: one falling
         // off the board is the table's news and not only its owner's. The same
         // split as the words get — running out of time is something that
@@ -749,6 +755,12 @@ export default function App() {
     });
   };
 
+  const chooseTeams = (on: boolean) => {
+    socket.emit('room:teams', { on }, (res: any) => {
+      if (!res?.ok) showToast(res?.error ?? 'Could not set teams');
+    });
+  };
+
   const playAgain = () => socket.emit('game:playAgain');
 
   // Skipping what is left of the leaderboard's countdown. The server refuses
@@ -816,7 +828,8 @@ export default function App() {
       // turning the winner's colour at the head of the deciding cascade.
       pageBg = colorFor(game.players[moveEvent.move.playerIndex].color).page;
     } else if (game.phase === 'ended') {
-      const winner = game.winner != null ? game.players[game.winner] : null;
+      // The winner is a team — one seat's worth of one, in free-for-all.
+      const winner = game.winner != null ? game.teams[game.winner] : null;
       pageBg = winner ? colorFor(winner.color).page : GREY.page;
     } else {
       const current = game.players[game.currentTurn];
@@ -852,6 +865,7 @@ export default function App() {
         // Last of the rules, for the same reason it is last in the lobby: it is
         // a modifier on all of them rather than one of the set.
         room.chaos && 'Chaos',
+        room.teamMode && 'Teams',
         // The eye and its count stand in for the watcher's own `· watching`:
         // they are one of the number, so it says what the marker said and how
         // much company they have besides, in a third of the width. Left off
@@ -1022,6 +1036,7 @@ export default function App() {
             onTournament={chooseTournament}
             onMapShape={chooseMapShape}
             onChaos={chooseChaos}
+            onTeams={chooseTeams}
             onLeave={leaveRoom}
             onToast={showToast}
           />

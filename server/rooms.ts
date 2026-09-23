@@ -5,10 +5,12 @@ import {
   MAX_PLAYERS,
   MIN_PLAYERS,
   abandonPlayer,
+  abandonTeam,
   applyMove,
   createGame,
   restorePlayer,
   seatOf,
+  teamOf,
 } from '../shared/game';
 import { timeControlById } from '../shared/timeControls';
 import { DEFAULT_SHAPE_ID, mapShapeById } from '../shared/mapShapes';
@@ -89,9 +91,10 @@ interface RoomPlayer {
   name: string;
   socketId: string | null;
   /**
-   * Index into PLAYER_COLORS. Handed out on arrival and swappable in the lobby,
-   * but never shared: this is the one thing the room keeps unique across
-   * players, so it is settled here rather than worked out by each client.
+   * Index into PLAYER_COLORS. Handed out on arrival and swappable in the lobby.
+   * Never shared in free-for-all: there it is the one thing the room keeps
+   * unique across players, so it is settled here rather than worked out by each
+   * client. In team mode it may be shared, and a colour is a team.
    */
   color: number;
   /**
@@ -148,6 +151,13 @@ interface RoomPlayer {
  */
 interface Tournament {
   rounds: number;
+  /**
+   * The cup is played in teams: the standings group entrants by colour, and a
+   * decider is owed only when two or more colours are level at the top. Fixed
+   * at the first deal — colours can only change in the lobby, and a cup never
+   * goes back there part way through, so the teams are fixed for the cup too.
+   */
+  teamMode: boolean;
   /** 1-based. Held at `rounds` for a decider, which is outside the count. */
   round: number;
   /**
@@ -204,6 +214,12 @@ interface Room {
    * cleared by `returnToLobby`.
    */
   chaos: boolean;
+  /**
+   * Whether players who pick the same colour play as one team. Set in the lobby
+   * by the host and kept between games like `chaos`, since it is part of the
+   * rules the table plays to.
+   */
+  teamMode: boolean;
   /**
    * The host's choice of cup length, or null for single games. Lobby only, and
    * kept between cups the same way `timeControl` and `mapShapeId` are: a table
@@ -311,6 +327,15 @@ function eligibleEntrants(t: Tournament): { id: string; name: string; color: num
 }
 
 /**
+ * How many sides these entrants make: one each in free-for-all, one per colour
+ * in a team cup. What "enough left to play" and "level at the top" are counted
+ * in — a cup of two pairs has two sides, not four.
+ */
+function sidesIn(t: Tournament, entrants: { color: number }[]): number {
+  return t.teamMode ? new Set(entrants.map((e) => e.color)).size : entrants.length;
+}
+
+/**
  * The eligible entrants tied on the most points — one of them on an ordinary
  * cup, more than one when the table finishes level and a decider is owed.
  */
@@ -330,15 +355,31 @@ function leadersOf(t: Tournament): { id: string; name: string; color: number }[]
 function tournamentView(room: Room): TournamentView | null {
   const t = room.tournament;
   if (!t) return null;
-  const standings: TournamentStanding[] = t.entrants.map((e) => ({
-    playerId: e.id,
-    name: e.name,
-    color: e.color,
-    points: t.points.get(e.id) ?? 0,
-    gained: t.gained.has(e.id) ? t.gained.get(e.id)! : null,
-    place: 0,
-    gone: t.gone.has(e.id),
-  }));
+  // One row per side: each entrant on their own, or — in a team cup — every
+  // entrant of a colour together, in the order they entered.
+  const sides: { id: string; name: string; color: number }[][] = [];
+  for (const e of t.entrants) {
+    const side = t.teamMode ? sides.find((g) => g[0].color === e.color) : undefined;
+    if (side) side.push(e);
+    else sides.push([e]);
+  }
+  const standings: TournamentStanding[] = sides.map((members) => {
+    // Every member banks the team's points, so they agree — except that a
+    // member who has left stops banking. The team's figure is the most any
+    // member has, which is what the ones still playing hold.
+    const points = Math.max(...members.map((e) => t.points.get(e.id) ?? 0));
+    const played = members.find((e) => t.gained.has(e.id));
+    return {
+      playerIds: members.map((e) => e.id),
+      names: members.map((e) => e.name),
+      color: members[0].color,
+      points,
+      gained: played ? t.gained.get(played.id)! : null,
+      place: 0,
+      // A team stays in contention while anybody on it is.
+      gone: members.every((e) => t.gone.has(e.id)),
+    };
+  });
   standings.sort((a, b) => b.points - a.points);
   // Shared on equal points, and the place after a tie skips the seats the tie
   // used up — two players level on 5 are both 1st and the next one is 3rd.
@@ -383,6 +424,7 @@ function roomView(room: Room): RoomView {
     timeControlId: room.timeControl?.id ?? null,
     mapShapeId: room.mapShapeId,
     chaos: room.chaos,
+    teamMode: room.teamMode,
     tournamentRounds: room.tournamentRounds,
     tournament: tournamentView(room),
     spectators: room.watchers.size,
@@ -406,8 +448,9 @@ function settleClock(room: Room): void {
     return;
   }
   clock.startsIn = 0;
-  const seat = clock.running;
-  clock.remaining[seat] = Math.max(0, clock.remaining[seat] - (now - room.clockSince));
+  // One clock per team, whichever member is spending it.
+  const team = clock.running;
+  clock.remaining[team] = Math.max(0, clock.remaining[team] - (now - room.clockSince));
   room.clockSince = now;
 }
 
@@ -550,11 +593,16 @@ export function registerHandlers(io: Server, socket: Socket): void {
       return;
     }
     // Everybody dropped and nobody took it — still a game none of them won, so
-    // it breaks every streak going even though it banks no win.
-    const seated = game.winner === null ? null : game.players[game.winner];
-    const winner = seated ? room.players.find((p) => p.id === seated.id) : undefined;
+    // it breaks every streak going even though it banks no win. The winner is
+    // a team, and every member of it takes the win — one of them, in
+    // free-for-all.
+    const winners = new Set(
+      game.winner === null
+        ? []
+        : game.teams[game.winner].members.map((m) => game.players[m].id),
+    );
     for (const p of room.players) {
-      if (p === winner) {
+      if (winners.has(p.id)) {
         p.wins += 1;
         p.streak += 1;
       } else {
@@ -654,8 +702,9 @@ export function registerHandlers(io: Server, socket: Socket): void {
       // when `winner` is null, and breaks every streak going.
       t.gained = new Map();
     } else {
+      // Places are per team; every member banks their team's.
       const gained = new Map<string, number>();
-      game.players.forEach((p, seat) => gained.set(p.id, pointsForPlace(places[seat])));
+      game.players.forEach((p) => gained.set(p.id, pointsForPlace(places[p.team])));
       for (const [id, points] of gained) t.points.set(id, (t.points.get(id) ?? 0) + points);
       // Only the seats that were dealt into this round, so an entrant who was
       // not in it shows no figure rather than a nought they never played for.
@@ -663,16 +712,21 @@ export function registerHandlers(io: Server, socket: Socket): void {
     }
 
     if (t.decider) {
-      const seated = game.winner === null ? null : game.players[game.winner];
-      // Nobody survived it: the tie it was called to settle simply stands.
-      finishCup(room, seated ? [seated.id] : leadersOf(t).map((e) => e.id));
-    } else if (t.round < t.rounds && eligibleEntrants(t).length >= MIN_PLAYERS) {
+      // Every member of the side that took it; nobody survived it, and the tie
+      // it was called to settle simply stands.
+      const champions =
+        game.winner === null
+          ? leadersOf(t).map((e) => e.id)
+          : game.teams[game.winner].members.map((m) => game.players[m].id);
+      finishCup(room, champions);
+    } else if (t.round < t.rounds && sidesIn(t, eligibleEntrants(t)) >= MIN_PLAYERS) {
       armRoundTimer(room);
     } else {
       const leaders = leadersOf(t);
       // Level at the top of the final table, with enough of them left to play
-      // it out: sudden death, for the cup only.
-      if (leaders.length > 1) {
+      // it out: sudden death, for the cup only. Between sides, never between
+      // the members of one — a team is level with itself by construction.
+      if (sidesIn(t, leaders) > 1) {
         t.decider = true;
         armRoundTimer(room);
       } else {
@@ -700,19 +754,44 @@ export function registerHandlers(io: Server, socket: Socket): void {
     }
     room.resultRecorded = false;
     // Shuffled, so the turn order is drawn rather than inherited from who
-    // happened to arrive first — and seat 0 opens, so the draw decides the
-    // opening move too. `room.players` itself is left alone: it is join order,
-    // and `reassignHost` hands the room on down it.
+    // happened to arrive first — and the first seat opens, so the draw decides
+    // the opening move too. `room.players` itself is left alone: it is join
+    // order, and `reassignHost` hands the room on down it.
+    //
+    // In teams it is the order of the teams that is drawn, and then the order
+    // each team's members rotate through its turns.
+    let seated: RoomPlayer[];
+    let teams: number[][] | undefined;
+    if (room.teamMode) {
+      const byColor = new Map<number, RoomPlayer[]>();
+      for (const p of field) byColor.set(p.color, [...(byColor.get(p.color) ?? []), p]);
+      const groups = shuffled([...byColor.values()]).map((g) => shuffled(g));
+      seated = groups.flat();
+      teams = [];
+      let at = 0;
+      for (const g of groups) {
+        teams.push(g.map((_, i) => at + i));
+        at += g.length;
+      }
+    } else {
+      seated = shuffled(field);
+    }
     room.game = createGame(
-      shuffled(field).map((p) => ({ id: p.id, name: p.name, color: p.color })),
+      seated.map((p) => ({ id: p.id, name: p.name, color: p.color })),
       // Every board this room deals is cut to the shape the room settled on and
       // played to the rules it settled on, this round and any after it — so a
       // cup's later rounds are the same game as its first.
-      { shapeId: room.mapShapeId, chaos: room.chaos },
+      {
+        shapeId: room.mapShapeId,
+        chaos: room.chaos,
+        ...(teams ? { teams, teamMode: true } : null),
+      },
     );
     if (room.timeControl) {
+      // One clock per team, so a pair does not bank twice a solo's thinking
+      // time. One per seat in free-for-all, where every seat is a team.
       room.game.clock = {
-        remaining: room.game.players.map(() => room.timeControl!.initialMs),
+        remaining: room.game.teams.map(() => room.timeControl!.initialMs),
         running: null,
         startsIn: 0,
       };
@@ -764,7 +843,9 @@ export function registerHandlers(io: Server, socket: Socket): void {
     const field = (t.decider ? leadersOf(t) : eligibleEntrants(t))
       .map((e) => room.players.find((p) => p.id === e.id))
       .filter((p): p is RoomPlayer => p !== undefined);
-    if (field.length < MIN_PLAYERS) {
+    // Counted in sides: two pairs are two sides, and a lone colour is nobody to
+    // play against.
+    if (sidesIn(t, field) < MIN_PLAYERS) {
       finishCup(room);
       broadcastRoom(room);
       scheduleEmptyCheck(room);
@@ -848,36 +929,45 @@ export function registerHandlers(io: Server, socket: Socket): void {
     if (game.phase === 'ended' || room.disconnects.size > 0) return;
     const seat = game.currentTurn;
     if (game.players[seat]?.status !== 'active') return;
+    // The team's clock, run by whichever member is on turn.
+    const team = teamOf(game, seat);
 
     // The draw for who opens may still be on screen, and no board is playable
     // until it lands. The clock changes hands now so that everyone knows where
     // it has gone, but it does not begin to move until the wheel has stopped.
     const held = heldFor(room);
-    clock.running = seat;
+    clock.running = team;
     clock.startsIn = held;
     room.clockSince = Date.now() + held;
     room.clockTimer = setTimeout(() => {
-      if (rooms.get(room.code) === room && room.game === game) flagPlayer(room, seat);
-    }, held + clock.remaining[seat]);
+      if (rooms.get(room.code) === room && room.game === game) flagPlayer(room, team);
+    }, held + clock.remaining[team]);
   }
 
   /**
    * Their time is up. They go the same way a player who walks out goes: their
    * circles turn grey where they stand, still on the board and still there to be
    * taken by whoever is left.
+   *
+   * It is the team's clock, so it is the whole team that goes — the one place a
+   * partner does not carry on, since losing on time is a team loss.
    */
-  function flagPlayer(room: Room, seat: number): void {
+  function flagPlayer(room: Room, team: number): void {
     const game = room.game;
-    if (!game?.clock || game.clock.running !== seat) return;
+    if (!game?.clock || game.clock.running !== team) return;
     haltClock(room);
-    game.clock.remaining[seat] = 0;
-    if (game.phase === 'ended' || game.players[seat]?.status !== 'active') return;
-    abandonPlayer(game, seat);
-    // Out of time is out of the game. No grace was given here and none is owed,
-    // so there is nothing a reconnect may hand back.
-    const flagged = seatHolder(room, seat);
-    if (flagged) flagged.forfeited = true;
-    // Dropping one player hands the turn on, and it may land on somebody who is
+    game.clock.remaining[team] = 0;
+    if (game.phase === 'ended' || game.teams[team]?.status !== 'active') return;
+    // Who was holding the clock when it ran out, for the table's toast.
+    const seat = game.currentTurn;
+    abandonTeam(game, team);
+    // Out of time is out of the game, for every member. No grace was given here
+    // and none is owed, so there is nothing a reconnect may hand back.
+    for (const m of game.teams[team].members) {
+      const flagged = seatHolder(room, m);
+      if (flagged) flagged.forfeited = true;
+    }
+    // Dropping a team hands the turn on, and it may land on somebody who is
     // away with no grace left to come back on.
     dropAwayPlayers(room);
     reassignHost(room);
@@ -1015,6 +1105,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       timeControl: null,
       mapShapeId: DEFAULT_SHAPE_ID,
       chaos: false,
+      teamMode: false,
       tournamentRounds: null,
       tournament: null,
       clockSince: null,
@@ -1292,7 +1383,8 @@ export function registerHandlers(io: Server, socket: Socket): void {
 
   // Swapping colours in the lobby. Only ever between games: mid-game a colour
   // is how every circle on the board is read, so changing one would rewrite the
-  // history of the game underneath everybody.
+  // history of the game underneath everybody. In team mode picking a colour is
+  // joining that team, so somebody else holding it is the point, not a clash.
   socket.on('room:color', (payload, cb) => {
     const reply = typeof cb === 'function' ? cb : () => {};
     const room = currentRoom();
@@ -1307,7 +1399,9 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // Decided here rather than by the client's view of the lobby, which may be
     // a moment out of date — two people reaching for the same colour at once
     // both look free to themselves, and only one of them can have it.
-    const holder = room.players.find((p) => p.id !== playerId && p.color === color);
+    const holder = room.teamMode
+      ? undefined
+      : room.players.find((p) => p.id !== playerId && p.color === color);
     if (holder) return reply({ ok: false, error: `${holder.name} has that colour` });
     player.color = color;
     broadcastRoom(room);
@@ -1363,6 +1457,39 @@ export function registerHandlers(io: Server, socket: Socket): void {
     reply({ ok: true });
   });
 
+  // The host turning teams on or off. Lobby only, like chaos: it changes who is
+  // playing against whom, and a game half played one way cannot become the
+  // other. Turning it on moves nobody — everybody keeps a colour of their own
+  // until they choose to share one. Turning it off has to undo any sharing,
+  // since free-for-all is one colour per player: the earliest to join keeps a
+  // shared colour, and everybody else on it is handed the first free one.
+  socket.on('room:teams', (payload, cb) => {
+    const reply = typeof cb === 'function' ? cb : () => {};
+    const room = currentRoom();
+    if (!room) return reply({ ok: false, error: 'Not in a room' });
+    if (currentPlayerId() !== room.hostId) {
+      return reply({ ok: false, error: 'Only the host can set teams' });
+    }
+    if (room.status !== 'lobby') return reply({ ok: false, error: 'The game has already started' });
+    room.teamMode = payload?.on === true;
+    if (!room.teamMode) {
+      // Join order, so the earliest joiner of each colour is met first and
+      // keeps it. Eight colours and at most eight seats, so there is always a
+      // free one to hand out.
+      const kept = new Set<number>();
+      for (const p of room.players) {
+        if (!kept.has(p.color)) {
+          kept.add(p.color);
+          continue;
+        }
+        p.color = firstFreeColor(room.players.map((q) => q.color));
+        kept.add(p.color);
+      }
+    }
+    broadcastRoom(room);
+    reply({ ok: true });
+  });
+
   // The host setting the cup length. Lobby only, like the clock and the map:
   // turning a game already under way into a round of something would rewrite
   // what everybody sat down to play.
@@ -1393,6 +1520,12 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // host can start, and their hold is let go the moment they are back. So
     // everyone dealt in is present, and no turn can land on an empty chair.
     if (room.players.length < MIN_PLAYERS) return reply({ ok: false, error: 'Need at least 2 players' });
+    // A colour is a team, so one colour is one side with nobody to play. Two
+    // colours are enough, however unevenly split — the table decides what is
+    // fair — and every colour distinct is simply free-for-all.
+    if (room.teamMode && new Set(room.players.map((p) => p.color)).size < 2) {
+      return reply({ ok: false, error: 'Pick at least two teams' });
+    }
     room.status = 'ingame';
     // A cup, if the host asked for one. Everybody in the room at the moment the
     // first board is dealt is an entrant, and nobody joins one part way through.
@@ -1404,6 +1537,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
         ? null
         : {
             rounds: room.tournamentRounds,
+            teamMode: room.teamMode,
             round: 1,
             entrants: room.players.map((p) => ({ id: p.id, name: p.name, color: p.color })),
             points: new Map(room.players.map((p) => [p.id, 0])),
@@ -1477,9 +1611,9 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // their seat can no longer be handed back to them alive — they may still
     // walk back into it, grey, and play the next board.
     room.moves += 1;
-    // A finished move buys its increment back.
+    // A finished move buys its increment back — banked to the team's clock.
     if (room.game.clock && room.timeControl) {
-      room.game.clock.remaining[seat] += room.timeControl.incrementMs;
+      room.game.clock.remaining[teamOf(room.game, seat)] += room.timeControl.incrementMs;
     }
     // The turn has moved on and may have landed on someone who is away for the
     // second time. Fold that into this same update: a separate one would

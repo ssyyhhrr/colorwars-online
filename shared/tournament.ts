@@ -33,8 +33,10 @@ export function isRoundCount(v: unknown): v is number {
 }
 
 /**
- * Every seat's finishing place in this round, 1-based, or 0 for a seat whose
- * place is not settled yet.
+ * Every team's finishing place in this round, 1-based, or 0 for a team whose
+ * place is not settled yet. Indexed by team, which is by seat in free-for-all;
+ * in team mode a caller maps a team's place onto each of its members, so every
+ * member of a side banks the same points.
  *
  * Read off `GameState.knockouts`, which is a list of groups: everything in one
  * group went out at the same moment and shares a place, and the group takes the
@@ -45,8 +47,8 @@ export function isRoundCount(v: unknown): v is number {
  * 1st.
  */
 export function placesInRound(state: GameState): number[] {
-  const places = new Array(state.players.length).fill(0);
-  let remaining = state.players.length;
+  const places = new Array(state.teams.length).fill(0);
+  let remaining = state.teams.length;
   for (const group of state.knockouts) {
     const place = remaining - group.length + 1;
     for (const seat of group) places[seat] = place;

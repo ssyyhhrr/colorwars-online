@@ -1033,6 +1033,95 @@ textarea {
   color: #4a483f;
 }
 
+/* ---------- teams ---------- */
+
+/* The same shape as chaos: a label, then two buttons or a read-only line. */
+.team-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.time-row.team-row {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+/* What everyone but the host sees, matching `.chaos-set`. */
+.team-set {
+  font-weight: 800;
+  color: #4a483f;
+}
+
+/* The player list, grouped by colour: the split up top, then one heading per
+   team with its members under it. */
+.team-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.team-summary {
+  font-weight: 800;
+  font-size: 1.1rem;
+  color: #4a483f;
+  text-align: center;
+}
+
+.team-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.team-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 800;
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #6d6b61;
+}
+
+/* How many are on a colour already, sat on the swatch itself. A swatch is a
+   button with no content otherwise, so it is centred inside the circle. */
+.swatch-pick {
+  position: relative;
+}
+
+.swatch-count {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+/* A team chip names everyone on it, so it is given more room than one name. */
+.chip-name.chip-team {
+  max-width: 200px;
+}
+
+.chip-team strong {
+  font-weight: 900;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.chip-team s {
+  opacity: 0.6;
+}
+
+.chip-sep {
+  opacity: 0.5;
+}
+
 /* Very narrow phones. A 5px ring would both crowd circles this small and claim
    more space between them than the card has to give, so it and the gap it needs
    come down together — which leaves the circles bigger than squeezing them
@@ -2581,6 +2670,10 @@ textarea {
 
   .chip-name {
     max-width: 80px;
+  }
+
+  .chip-name.chip-team {
+    max-width: 150px;
   }
 
   .rule {

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { GREY, colorFor } from '../../../shared/colors';
-import { cellCounts, seatOf } from '../../../shared/game';
+import { cellCounts, seatOf, teamOf } from '../../../shared/game';
 import { placesInRound } from '../../../shared/tournament';
 import { POWER_UPS, type PowerUpKind } from '../../../shared/powerups';
 import type {
@@ -60,7 +60,7 @@ function formatClock(ms: number): string {
 }
 
 /**
- * One seat's clock. What the server sends is what was left the moment it sent
+ * One team's clock — one seat's, in free-for-all. What the server sends is what was left the moment it sent
  * it, so the seat holding the clock is run down from when that arrived — nothing
  * here asks the two machines to agree what the time is. Its own component, and
  * its own ticking, so the board is not redrawn ten times a second underneath it.
@@ -72,6 +72,7 @@ function ClockReadout({
   revealing,
 }: {
   clock: ClockState;
+  /** The team whose clock this is; clocks are kept per team. */
   seat: number;
   /** Whether this clock is the one being spent by whoever is watching it. */
   mine: boolean;
@@ -220,13 +221,14 @@ function Leaderboard({ standings }: { standings: TournamentStanding[] }) {
   return (
     <ol className="leaderboard">
       {standings.map((s) => (
-        <li key={s.playerId} className={`lb-row${s.gone ? ' gone' : ''}`}>
+        <li key={s.playerIds.join()} className={`lb-row${s.gone ? ' gone' : ''}`}>
           <span className="lb-place">{s.gone ? '—' : s.place}</span>
           <span className="lb-medal" aria-hidden="true">
             {!s.gone && s.place >= 1 && s.place <= 3 ? MEDALS[s.place - 1] : ''}
           </span>
           <span className="swatch" style={{ backgroundColor: colorFor(s.color).main }} />
-          <span className="player-name">{s.name}</span>
+          {/* One row per side: a team's members together. */}
+          <span className="player-name">{s.names.join(' & ')}</span>
           {s.gone && <span className="away-note">left</span>}
           {/* What this round added, beside the total it added to. */}
           {s.gained !== null && <span className="lb-gain">+{s.gained}</span>}
@@ -287,6 +289,23 @@ export default function Game({
 }) {
   const myIndex = seatOf(game, playerId);
   const me = myIndex >= 0 ? game.players[myIndex] : null;
+  /** The side this player is on — their own seat, in free-for-all. */
+  const myTeam = myIndex >= 0 ? teamOf(game, myIndex) : -1;
+  /**
+   * What a side is called out loud. In free-for-all that is its one player; in
+   * teams it is the colour, since the colour is the team.
+   */
+  const sideName = (t: number): string => {
+    const team = game.teams[t];
+    if (!team) return '';
+    return game.teamMode ? colorFor(team.color).name : (game.players[team.members[0]]?.name ?? '');
+  };
+  /** The members of a side, for naming a team after its colour: "Ann & Cat". */
+  const memberNames = (t: number): string =>
+    (game.teams[t]?.members ?? []).map((m) => game.players[m]?.name).join(' & ');
+  /** "Coral wins — Ann & Cat" in teams, "Ann wins!" otherwise. */
+  const sideDid = (t: number, did: string): string =>
+    game.teamMode ? `${sideName(t)} ${did} — ${memberNames(t)}` : `${sideName(t)} ${did}!`;
   const isHost = playerId === hostId;
   const paused = pauses.length > 0;
   const ended = game.phase === 'ended';
@@ -433,17 +452,19 @@ export default function Game({
       placesInRound({ ...game, knockouts: shownKnockouts, phase: shownEnded ? 'ended' : 'playing' })
     : null;
 
-  /** Which medal this seat wears, as a place, or null for no medal at all. */
-  function medalFor(seat: number): number | null {
+  /** Which medal this team wears, as a place, or null for no medal at all. */
+  function medalFor(t: number): number | null {
     if (!tournament) return null;
     if (settled) {
-      const place = settled[seat];
-      // 0 until the seat's place is locked in, so an untouched board carries no
+      const place = settled[t];
+      // 0 until the team's place is locked in, so an untouched board carries no
       // medals at all.
       return place >= 1 && place <= 3 ? place : null;
     }
-    // From round 2 on it is the cup's standings, frozen for the whole round.
-    const row = frozen.find((s) => s.playerId === game.players[seat].id);
+    // From round 2 on it is the cup's standings, frozen for the whole round —
+    // one row per team, found by any of its members.
+    const ids = (game.teams[t]?.members ?? []).map((m) => game.players[m].id);
+    const row = frozen.find((s) => s.playerIds.some((id) => ids.includes(id)));
     if (!row || row.gone || row.place < 1 || row.place > 3) return null;
     return row.place;
   }
@@ -459,14 +480,18 @@ export default function Game({
    */
   useEffect(() => {
     if (!showResult || myIndex < 0) return;
-    const t = setTimeout(() => play(game.winner === myIndex ? 'win' : 'lose'), RESULT_BEAT_MS);
+    const t = setTimeout(() => play(game.winner === myTeam ? 'win' : 'lose'), RESULT_BEAT_MS);
     return () => clearTimeout(t);
-  }, [showResult, myIndex, game.winner]);
+  }, [showResult, myIndex, myTeam, game.winner]);
   const offline = new Set(roomPlayers.filter((p) => !p.connected).map((p) => p.id));
   // What the board says it is drawing, falling back to the server's grid only
   // for the render before the board's first publish.
   const counts = view?.counts ?? cellCounts(game);
   const current = game.players[shownTurn];
+  /** The colour of the side on turn, named in team mode so the banner says whose circles are in play. */
+  const currentSide = current ? colorFor(current.color).name : '';
+  const turnOf = (name: string | undefined) =>
+    game.teamMode ? `${name}'s turn (${currentSide})` : `${name}'s turn`;
   // The draw is still running, so the board is not anyone's to touch yet.
   //
   // Off `shownTurn`, so the turn arrives with the board rather than ahead of
@@ -479,7 +504,7 @@ export default function Game({
 
   let banner: string;
   if (showResult) {
-    banner = game.winner != null ? `${game.players[game.winner].name} wins!` : 'Nobody wins…';
+    banner = game.winner != null ? sideDid(game.winner, 'wins') : 'Nobody wins…';
   } else if (ended) {
     // Already decided, but naming the winner now would give away what the
     // board is still in the middle of showing.
@@ -494,60 +519,98 @@ export default function Game({
     // is exactly the case that wording would otherwise swallow. Whose turn it
     // is matters as much as ever — the chips and the page colour are still
     // saying it — so the banner keeps saying it too, and adds what is new.
-    banner = `${myTurn ? 'Your turn' : `${current?.name}'s turn`} — premove set, tap it again to cancel`;
+    banner = `${myTurn ? 'Your turn' : turnOf(current?.name)} — premove set, tap it again to cancel`;
   } else if (game.phase === 'placement') {
     banner = myTurn
       ? // The instruction only while it can be followed; see the note below.
         `Your turn${holding ? '' : ' — place your starting circle on any empty square'}`
-      : `${current?.name} is placing their starting circle…`;
+      : game.teamMode
+        ? `${current?.name} (${currentSide}) is placing a starting circle…`
+        : `${current?.name} is placing their starting circle…`;
   } else if (myTurn) {
     // The turn is held on the mover until the board has finished showing their
     // move, so this now covers the window where they have already played and
     // their own chain is still crossing the screen — seconds of it, on a long
     // one. Saying whose turn it is stays right through all of that; telling them
     // to tap does not, since the board is refusing taps for exactly as long.
-    banner = `Your turn${holding ? '' : ' — tap one of your circles'}`;
+    banner = `Your turn${
+      holding ? '' : game.teamMode ? ` — tap any ${currentSide} circle` : ' — tap one of your circles'
+    }`;
   } else {
-    banner = `${current?.name}'s turn`;
+    banner = turnOf(current?.name);
   }
 
   return (
     <div className="game">
       <div className="chips">
-        {game.players.map((p, i) => {
+        {/* One chip per side: per player in free-for-all, where every seat
+            is a team, and per team otherwise — a team shares its circles, its
+            count and its clock, so one chip carries all three. */}
+        {game.teams.map((team, t) => {
+          const members = team.members.map((m) => ({ seat: m, p: game.players[m] }));
           // Greyed the moment they drop, well before the game gives up on
           // them: their circles only turn when the turn reaches them, so
-          // until then the chip is the only sign they are gone.
-          const away = offline.has(p.id);
-          const color = p.status === 'abandoned' || away ? GREY : colorFor(p.color);
+          // until then the chip is the only sign they are gone. A team only
+          // once nobody on it is here.
+          const away = members.every(({ p }) => offline.has(p.id));
+          const color = team.status === 'abandoned' || away ? GREY : colorFor(team.color);
           // Held back to the wave that empties their last circle, unlike the
           // greying above: a walkout is not something the board was ever going
           // to show, but a knockout is the whole point of the chain crossing it.
-          const out = holding ? (view?.out.includes(i) ?? false) : p.status === 'eliminated';
+          const out = holding ? (view?.out.includes(t) ?? false) : team.status === 'eliminated';
+          const onTurn =
+            !shownEnded &&
+            !paused &&
+            !revealing &&
+            teamOf(game, shownTurn) === t &&
+            team.status === 'active';
           const classes = [
             'chip',
-            !shownEnded && !paused && !revealing && i === shownTurn && p.status === 'active'
-              ? 'current'
-              : '',
+            onTurn ? 'current' : '',
             out ? 'eliminated' : '',
-            p.status === 'abandoned' ? 'abandoned' : '',
-            away && p.status !== 'abandoned' ? 'away' : '',
+            team.status === 'abandoned' ? 'abandoned' : '',
+            away && team.status !== 'abandoned' ? 'away' : '',
           ]
             .filter(Boolean)
             .join(' ');
+          const solo = members.length === 1 ? members[0].p : null;
           return (
-            <div key={p.id} className={classes} style={{ borderColor: color.main }}>
+            <div
+              key={members.map(({ p }) => p.id).join()}
+              className={classes}
+              style={{ borderColor: color.main }}
+            >
               <span className="swatch" style={{ backgroundColor: color.main }} />
-              <span className="chip-name">{p.name}</span>
+              {game.teamMode ? (
+                /* Every member, the one on turn in bold and anybody out of it
+                   struck through — the team plays on without them. */
+                <span className="chip-name chip-team">
+                  {members.map(({ seat, p }, k) => (
+                    <Fragment key={p.id}>
+                      {k > 0 && <span className="chip-sep"> · </span>}
+                      {onTurn && seat === shownTurn ? (
+                        <strong>{p.name}</strong>
+                      ) : p.status !== 'active' ? (
+                        <s>{p.name}</s>
+                      ) : (
+                        <span>{p.name}</span>
+                      )}
+                    </Fragment>
+                  ))}
+                </span>
+              ) : (
+                <span className="chip-name">{solo?.name}</span>
+              )}
               {/* Between the name and the count: fixed for the whole round while
                   the count and the clock both move, so the still thing sits with
                   the identity and all the movement stays at the trailing edge.
                   During a cup the medal takes the slot outright — the trophy
                   tally is a room record and the cup has its own standings, and
-                  two of those on one chip is one too many. */}
+                  two of those on one chip is one too many. A team chip carries
+                  no tally at all: it is a record of a seat, not of a side. */}
               {tournament
                 ? (() => {
-                    const place = medalFor(i);
+                    const place = medalFor(t);
                     // Nothing at all where there is no medal: an empty slot held
                     // open on every chip is ~29px of chip that is never used by
                     // most of them, and on a phone that rewraps the row and
@@ -559,29 +622,31 @@ export default function Game({
                       </span>
                     ) : null;
                   })()
-                : (winsAtStart.get(p.id) ?? 0) > 0 && (
+                : solo &&
+                  (winsAtStart.get(solo.id) ?? 0) > 0 && (
                     <span
                       className="chip-wins"
                       role="img"
-                      aria-label={`${winsAtStart.get(p.id)} won before this game`}
+                      aria-label={`${winsAtStart.get(solo.id)} won before this game`}
                     >
-                      🏆 {winsAtStart.get(p.id)}
+                      🏆 {winsAtStart.get(solo.id)}
                     </span>
                   )}
-              <ChipCount value={counts[i]} />
+              <ChipCount value={counts[t] ?? 0} />
               {game.clock && (
                 <ClockReadout
                   clock={game.clock}
-                  seat={i}
-                  mine={i === myIndex}
+                  seat={t}
+                  mine={t === myTeam}
                   revealing={revealing}
                 />
               )}
               {/* Last, so it paints over the chip's own contents rather than
                   under them. Absolutely positioned, so it takes no room in the
-                  row however many are up at once. */}
+                  row however many are up at once. A member's callout rises off
+                  their team's chip. */}
               {callouts
-                .filter((co) => co.seat === i)
+                .filter((co) => teamOf(game, co.seat) === t)
                 .map((co) => (
                   <span
                     key={co.id}
@@ -666,7 +731,9 @@ export default function Game({
               </h3>
               <p className="win-total">
                 {game.winner != null
-                  ? `${game.players[game.winner].name} takes the round`
+                  ? game.teamMode
+                    ? `${sideName(game.winner)} takes the round — ${memberNames(game.winner)}`
+                    : `${sideName(game.winner)} takes the round`
                   : 'Nobody wins…'}
               </p>
               <Leaderboard standings={tournament.standings} />
@@ -703,18 +770,27 @@ export default function Game({
           <div className="overlay page" role="dialog" aria-modal="true">
             <div className="overlay-card">
               {(() => {
+                // One row per side, so a champion team is one row.
                 const champions = tournament.standings.filter((s) =>
-                  tournament.championIds.includes(s.playerId),
+                  s.playerIds.some((id) => tournament.championIds.includes(id)),
                 );
                 if (!champions.length) return <h3>Tournament over</h3>;
                 const mine = tournament.championIds.includes(playerId);
+                const teamCup = champions.some((c) => c.names.length > 1);
+                if (mine) return <h3>{teamCup ? 'Your team wins' : 'You win'} the tournament! 🎉</h3>;
+                if (teamCup && champions.length === 1) {
+                  return (
+                    <h3>
+                      {colorFor(champions[0].color).name} wins the tournament —{' '}
+                      {champions[0].names.join(' & ')}
+                    </h3>
+                  );
+                }
                 return (
                   <h3>
-                    {mine
-                      ? 'You win the tournament! 🎉'
-                      : `${champions.map((c) => c.name).join(' & ')} ${
-                          champions.length > 1 ? 'share' : 'wins'
-                        } the tournament!`}
+                    {`${champions
+                      .map((c) => (teamCup ? colorFor(c.color).name : c.names.join(' & ')))
+                      .join(' & ')} ${champions.length > 1 ? 'share' : 'wins'} the tournament!`}
                   </h3>
                 );
               })()}
@@ -751,12 +827,18 @@ export default function Game({
             <div className="overlay-card">
               {game.winner != null ? (
                 <h3>
-                  {game.winner === myIndex ? 'You win! 🎉' : `${game.players[game.winner].name} wins!`}
+                  {game.winner === myTeam
+                    ? game.teamMode
+                      ? 'Your team wins! 🎉'
+                      : 'You win! 🎉'
+                    : sideDid(game.winner, 'wins')}
                 </h3>
               ) : (
                 <h3>Game over</h3>
               )}
+              {/* One player's tally, so only for a side that is one player. */}
               {game.winner != null &&
+                game.teams[game.winner]?.members.length === 1 &&
                 (() => {
                   // The live figure, not the snapshot: this is the one place the
                   // increment is meant to be seen, and the overlay is already
@@ -764,7 +846,7 @@ export default function Game({
                   // earned. "In this room" is what stops a 1 reading as a broken
                   // lifetime stat.
                   const total = roomPlayers.find(
-                    (p) => p.id === game.players[game.winner!].id,
+                    (p) => p.id === game.players[game.teams[game.winner!].members[0]].id,
                   )?.wins;
                   return total ? (
                     <p className="win-total">

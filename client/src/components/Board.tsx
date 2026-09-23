@@ -3,11 +3,19 @@ import type {
   Callout,
   Cell,
   CellUpdate,
-  GamePlayer,
   GameState,
+  GameTeam,
   Phase,
 } from '../../../shared/types';
-import { cellCounts, gridCounts, isEnded, isMiddle, placementBlocked } from '../../../shared/game';
+import {
+  cellCounts,
+  gridCounts,
+  isEnded,
+  isMiddle,
+  nextTurnPhase,
+  placementBlocked,
+  teamOf,
+} from '../../../shared/game';
 import { playableMask } from '../../../shared/mapShapes';
 // A circle going off takes two beats: its dots turn into a square, then the
 // corners are thrown at the neighbours. Every explosion gets both, whether a
@@ -67,9 +75,12 @@ interface Firing {
  * itself instead, and it is only ever as far along as the pixels.
  */
 export interface BoardView {
-  /** Cells per seat on the drawn board, held steady while dots are in flight. */
+  /**
+   * Cells per team on the drawn board, held steady while dots are in flight.
+   * Per seat in free-for-all, where every seat is a team.
+   */
   counts: number[];
-  /** Seats the board has visibly knocked out, in the order they went. */
+  /** Teams the board has visibly knocked out, in the order they went. */
   out: number[];
 }
 
@@ -111,15 +122,19 @@ function dirsFrom(r: number, c: number, size: number, mask: boolean[][]): Dir[] 
   return out;
 }
 
-/** A player's colour on the board — grey once they have dropped out. */
-function boardColor(player: GamePlayer | undefined): string {
-  if (!player) return GREY.main;
-  return player.status === 'abandoned' ? GREY.main : colorFor(player.color).main;
+/**
+ * A team's colour on the board — grey once every member has dropped out. A
+ * circle belongs to a team, so a partner dropping leaves it coloured.
+ */
+function boardColor(team: GameTeam | undefined): string {
+  if (!team) return GREY.main;
+  return team.status === 'abandoned' ? GREY.main : colorFor(team.color).main;
 }
 
 /**
  * A square this player could play on, now or later: any empty one while the
- * opening circles are still going down, and one of their own after that. The
+ * opening circles are still going down, and one of their team's after that —
+ * `mine` is the team, so a circle a partner placed or took is theirs too. The
  * single answer to that question — what may be tapped, what may be lined up,
  * and whether something lined up earlier is still worth playing.
  */
@@ -314,7 +329,7 @@ export default function Board({
    */
   const publish = (g: Cell[][], eliminated: readonly number[], quiet = false) => {
     const prev = viewRef.current;
-    const counts = gridCounts(g, game.players.length);
+    const counts = gridCounts(g, game.teams.length);
     // Sticky: a seat shown out stays out for the rest of the move.
     const out = [...prev.out];
     for (const seat of eliminated) {
@@ -325,8 +340,8 @@ export default function Board({
     // One note per beat, not one per seat: several can go out together and two
     // copies of the same file at the same instant is twice the amplitude, not
     // twice the news.
-    const remaining = game.players.filter(
-      (p, i) => p.status !== 'abandoned' && !out.includes(i),
+    const remaining = game.teams.filter(
+      (t, i) => t.status !== 'abandoned' && !out.includes(i),
     ).length;
     // Suppressed on the beat that decides the game: win/lose lands
     // RESULT_BEAT_MS later and says it louder.
@@ -375,8 +390,8 @@ export default function Board({
        * whose count reaching zero is a knockout rather than an opening not yet
        * played.
        */
-      const eliminated = finalGame.players
-        .map((p, i) => (p.status === 'eliminated' ? i : -1))
+      const eliminated = finalGame.teams
+        .map((t, i) => (t.status === 'eliminated' ? i : -1))
         .filter((i) => i >= 0);
       // This move reveals its own knockouts from scratch. A seat that was
       // already out before it began keeps its grey — and, being no news, makes
@@ -629,7 +644,7 @@ export default function Board({
       // happened here.
       commitView({
         counts: cellCounts(game),
-        out: game.players.map((p, i) => (p.status === 'eliminated' ? i : -1)).filter((i) => i >= 0),
+        out: game.teams.map((t, i) => (t.status === 'eliminated' ? i : -1)).filter((i) => i >= 0),
       });
       setBursts(NO_BURSTS);
       setLanded(NOWHERE);
@@ -657,15 +672,17 @@ export default function Board({
   useEffect(() => clearTimers, []);
 
   const me = myIndex >= 0 ? game.players[myIndex] : undefined;
+  /** The side this player's circles belong to — their seat, in free-for-all. */
+  const myTeam = myIndex >= 0 ? teamOf(game, myIndex) : -1;
 
   /**
    * The phase this player's next turn falls in. The game's phase, except for
-   * somebody who has already opened while others are still opening: their next
-   * turn is the first of the game proper, so what they may line up is a circle
-   * of their own rather than an empty square. Placement is the only phase a
-   * seat is ever ahead of, so there is nothing else to fold in.
+   * somebody whose next turn comes after their team's openings are all down:
+   * that turn is the first of the game proper, so what they may line up is a
+   * circle of their team's rather than an empty square. Placement is the only
+   * phase a seat is ever ahead of, so there is nothing else to fold in.
    */
-  const myPhase: Phase = game.phase === 'placement' && me?.hasPlaced ? 'playing' : game.phase;
+  const myPhase: Phase = myIndex >= 0 ? nextTurnPhase(game, myIndex) : game.phase;
 
   /**
    * The squares nobody may open on, keyed like everything else on this board.
@@ -706,7 +723,7 @@ export default function Board({
       // Still the square they picked, and still a square they may play on. The
       // second is not implied by the first: an empty square lined up during the
       // opening is untouched but unplayable once everyone has opened.
-      targetable(game.grid[premove.r]?.[premove.c], myPhase, myIndex) &&
+      targetable(game.grid[premove.r]?.[premove.c], myPhase, myTeam) &&
       // Still open. A square picked before anybody had opened can be closed by
       // somebody else opening near it, which the plan has no answer to — so it
       // is dropped, exactly as it is when the square is taken outright.
@@ -730,7 +747,7 @@ export default function Board({
       announced.current = true;
       onCell(premove.r, premove.c);
     }
-  }, [premove, grid, game, canPlay, settling, myIndex, me]);
+  }, [premove, grid, game, canPlay, settling, myIndex, myTeam, me]);
 
   /**
    * The board becoming yours. Not the moment the turn arrives, which can be a
@@ -759,8 +776,9 @@ export default function Board({
     onPremove?.(armed);
   }, [armed]);
 
-  // Every square stays neutral except those held by the player currently
-  // choosing a move, which take their colour — so whose circles are in play
+  // Every square stays neutral except those held by the team currently
+  // choosing a move — all of them, whoever of the team placed or took them —
+  // which take their colour — so whose circles are in play
   // is visible to everyone at the table, not just to whoever is on turn.
   //
   // The mover keeps it for as long as their move owns the board: the turn has
@@ -769,14 +787,19 @@ export default function Board({
   // board would say the turn had passed before it had. A pleasant side effect —
   // as the chain spreads, squares taking the mover's colour take the tint with
   // them.
-  const activeSeat =
-    settling && moveEvent ? moveEvent.move.playerIndex : isEnded(game) ? -1 : game.currentTurn;
-  const activeTint = activeSeat >= 0 ? colorFor(game.players[activeSeat].color).tint : undefined;
+  const activeTeam =
+    settling && moveEvent
+      ? teamOf(game, moveEvent.move.playerIndex)
+      : isEnded(game)
+        ? -1
+        : teamOf(game, game.currentTurn);
+  const activeTint = activeTeam >= 0 ? colorFor(game.teams[activeTeam].color).tint : undefined;
 
-  // The square play was last on, marked in the colour of whoever put it there.
+  // The square play was last on, marked in the colour of whoever put it there —
+  // their team's colour, which is theirs.
   const last = game.lastMove;
   const lastCell = last ? cellKey(last.r, last.c) : null;
-  const lastColor = last ? boardColor(game.players[last.seat]) : null;
+  const lastColor = last ? boardColor(game.teams[teamOf(game, last.seat)]) : null;
   const lastName = last ? game.players[last.seat]?.name : null;
   // The mark lands with a flash of colour, but only for a move actually watched
   // arriving: a board picked up part way through has a last move to point at,
@@ -794,7 +817,7 @@ export default function Board({
   // game proper, and lining that up while the rest of the table opens is
   // exactly what `myPhase` is for.
   const canQueue = !isEnded(game) && me?.status === 'active';
-  const myColor = me ? boardColor(me) : null;
+  const myColor = me ? boardColor(game.teams[myTeam]) : null;
 
   /**
    * The board to draw. Normally the one held here — the game's, played out a
@@ -881,9 +904,9 @@ export default function Board({
           const shut = blocked.has(key);
           const shutMiddle = shut && isMiddle(game.size, r, c);
           const clickable =
-            canPlay && !settling && targetable(cell, game.phase, myIndex) && !shut;
+            canPlay && !settling && targetable(cell, game.phase, myTeam) && !shut;
           const owner = cell.owner;
-          const holder = owner != null ? game.players[owner] : null;
+          const holder = owner != null ? game.teams[owner] : null;
           const circleColor = holder == null ? null : boardColor(holder);
           const burst = bursts.get(key);
           const justLanded = landed.has(key);
@@ -892,12 +915,20 @@ export default function Board({
           // choosing is a move for later, so it is the settled square that is
           // theirs to choose, not whatever a cascade is passing through now.
           const premovable =
-            canQueue && !clickable && targetable(game.grid[r][c], myPhase, myIndex) && !shut;
+            canQueue && !clickable && targetable(game.grid[r][c], myPhase, myTeam) && !shut;
           const premoved = premove?.r === r && premove?.c === c;
+          // Whose it is: a team's in team mode, where a circle has no single
+          // owner, and the player's otherwise — the same index there.
+          const whose =
+            owner == null
+              ? ''
+              : game.teamMode
+                ? `${holder ? colorFor(holder.color).name : 'A'} team's`
+                : `${game.players[owner]?.name}'s`;
           const what =
             owner == null
               ? `Empty square ${r + 1},${c + 1}`
-              : `${game.players[owner]?.name}'s circle with ${cell.dots} dot${cell.dots === 1 ? '' : 's'}`;
+              : `${whose} circle with ${cell.dots} dot${cell.dots === 1 ? '' : 's'}`;
           // Why a tap did nothing comes first: it is the only one of the three
           // notes that answers that.
           // The middle gets its own words. It is shut on an empty board, where
@@ -922,7 +953,7 @@ export default function Board({
               data-kind={fires ? firing.kind : undefined}
               className={`cell${power ? ' has-power' : ''}${shut ? ' blocked' : ''}${clickable ? ' clickable' : ''}${premovable ? ' premovable' : ''}${burst ? ' bursting' : ''}${fires ? ' firing' : ''}`}
               style={
-                activeTint && owner === activeSeat ? { backgroundColor: activeTint } : undefined
+                activeTint && owner === activeTeam ? { backgroundColor: activeTint } : undefined
               }
               onClick={() => {
                 // A drop is inert during play, so it has nothing to swallow:

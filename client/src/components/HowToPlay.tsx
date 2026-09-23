@@ -267,6 +267,28 @@ export default function HowToPlay({ onClose }: { onClose: () => void }) {
               </ul>
             </div>
           </section>
+
+          {/* A mode too, and like chaos mode always here rather than shown only
+              to a room playing it — there may be no room to ask. */}
+          <section className="rule">
+            <div className="rule-text">
+              <h3>Teams</h3>
+              <p>
+                If the host turns on Teams, everyone who picks the same colour plays as one side.
+                A team owns its circles together: on your turn you can tap any circle of your
+                colour, including ones your partner put down. Turns go team by team, and each
+                team&rsquo;s turn passes to its next member in rotation, so every team gets the
+                same number of moves whatever its size.
+              </p>
+              <p>
+                Every team places the same number of openings — as many as the biggest team has
+                players — so a solo player facing a pair places twice. Openings still have to be
+                three steps apart, teammates included. If a player drops out, their partner carries
+                on and takes all of the team&rsquo;s turns. With a clock on there is one per team,
+                and running out of time knocks out the whole team.
+              </p>
+            </div>
+          </section>
         </div>
 
         <button className="btn primary" onClick={onClose}>

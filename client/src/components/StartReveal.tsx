@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { colorFor } from '../../../shared/colors';
+import { teamOf } from '../../../shared/game';
 import { REVEAL_SPIN_MS, REVEAL_TOTAL_MS } from '../../../shared/timing';
 import type { GameState } from '../../../shared/types';
 
@@ -81,9 +82,12 @@ export default function StartReveal({
    * drawn. Somebody leaving during it is announced the way every other
    * departure is — their chip greys and the table is told.
    */
-  const winnerRef = useRef(game.currentTurn);
+  // One slice per side — per player in free-for-all, where every seat is a
+  // team and the two indices agree, and per team otherwise, labelled with its
+  // members. It lands on the opener's team.
+  const winnerRef = useRef(teamOf(game, game.currentTurn));
   const winner = winnerRef.current;
-  const n = game.players.length;
+  const n = game.teams.length;
   const seg = 360 / n;
   const fit = nameFit(n);
   const [spin, setSpin] = useState(0);
@@ -152,7 +156,9 @@ export default function StartReveal({
               className={`wheel-spin${reduced ? ' instant' : ''}`}
               style={{ transform: `rotate(${spin}deg)`, ['--spin-ms' as string]: `${REVEAL_SPIN_MS}ms` }}
             >
-              {game.players.map((p, i) => {
+              {game.teams.map((team, i) => {
+                const names = team.members.map((m) => game.players[m]?.name ?? '');
+                const label = game.teamMode ? names.join(' & ') : names[0];
                 const from = i * seg;
                 const mid = from + seg / 2;
                 const [tx, ty] = point(mid, NAME_R);
@@ -161,8 +167,8 @@ export default function StartReveal({
                 // upside down whenever its slice happened to start down there,
                 // and the one under the needle is the only one being read.
                 return (
-                  <g key={p.id}>
-                    <path d={slice(from, from + seg)} fill={colorFor(p.color).main} />
+                  <g key={team.members.map((m) => game.players[m]?.id).join()}>
+                    <path d={slice(from, from + seg)} fill={colorFor(team.color).main} />
                     <text
                       className="wheel-name"
                       x={0}
@@ -172,7 +178,7 @@ export default function StartReveal({
                       textAnchor="middle"
                       dominantBaseline="central"
                     >
-                      {shorten(p.name, fit.chars)}
+                      {shorten(label, fit.chars)}
                     </text>
                   </g>
                 );
@@ -189,9 +195,13 @@ export default function StartReveal({
 
         <h3 className={`reveal-name${settled ? ' settled' : ''}`}>
           {settled
-            ? winner === myIndex
-              ? 'You go first!'
-              : game.players[winner]?.name
+            ? game.teamMode
+              ? myIndex >= 0 && teamOf(game, myIndex) === winner
+                ? 'Your team goes first!'
+                : colorFor(game.teams[winner]?.color ?? 0).name
+              : winner === myIndex
+                ? 'You go first!'
+                : game.players[game.teams[winner]?.members[0] ?? winner]?.name
             : ' '}
         </h3>
       </div>

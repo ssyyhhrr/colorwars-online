@@ -5,7 +5,16 @@ import { createServer } from 'node:http';
 import { io, Socket } from 'socket.io-client';
 import { EFFECT_MS, REVEAL_TOTAL_MS, moveShowMs } from '../shared/timing';
 import type { MoveDeps } from '../shared/game';
-import { applyMove, createGame, gridSizeFor, placementBlocked } from '../shared/game';
+import {
+  abandonPlayer,
+  abandonTeam,
+  applyMove,
+  createGame,
+  gridSizeFor,
+  placementBlocked,
+  restorePlayer,
+  teamOf,
+} from '../shared/game';
 import { MAP_SHAPES, isPlayable } from '../shared/mapShapes';
 import type { PowerUpKind } from '../shared/powerups';
 import type { GameState } from '../shared/types';
@@ -273,6 +282,9 @@ function chaosRuleChecks() {
       p.hasPlaced = true;
       p.hasMoved = true;
     }
+    // Openings are counted by team now — one team per seat here — and a team
+    // that has placed nothing cannot be knocked off the board.
+    for (const t of game.teams) t.placed = 1;
     // Out of the way: these tests are about collection, not about scheduling.
     game.chaos!.nextDropIn = 99;
     return game;
@@ -620,9 +632,214 @@ function chaosRuleChecks() {
   check('and a move with no effects is held for exactly as long as it always was', moveShowMs(4) === moveShowMs(4, 0));
 }
 
+/**
+ * Team mode's rules, worked out on boards rather than over a socket. Seats are
+ * people and teams are sides: a circle belongs to a team, turns go team by
+ * team, and each team's turn goes to its next member in rotation.
+ */
+function teamRuleChecks() {
+  console.log('\n  ..  teams');
+  const people = (names: string[], colors: number[]) =>
+    names.map((name, i) => ({ id: `t${i}`, name, color: colors[i] }));
+  const names = (game: GameState, seats: number[]) => seats.map((s) => game.players[s].name).join(',');
+
+  /** First fit, recording who opened where and in what order. */
+  function openAll(game: GameState): { order: number[]; at: Map<number, { r: number; c: number }> } {
+    const order: number[] = [];
+    const at = new Map<number, { r: number; c: number }>();
+    while (game.phase === 'placement') {
+      const seat = game.currentTurn;
+      let placed = false;
+      for (let r = 0; r < game.size && !placed; r++) {
+        for (let c = 0; c < game.size && !placed; c++) {
+          if (placementBlocked(game, r, c)) continue;
+          placed = applyMove(game, seat, r, c).ok;
+          if (placed) {
+            order.push(seat);
+            at.set(seat, { r, c });
+          }
+        }
+      }
+      if (!placed) throw new Error('nowhere left to open');
+    }
+    return { order, at };
+  }
+  /** One quiet move by whoever is on turn, on one of their team's circles. */
+  function playOn(game: GameState): number {
+    const seat = game.currentTurn;
+    const at = quietMove(game, teamOf(game, seat));
+    const res = applyMove(game, seat, at.r, at.c);
+    if (!res.ok) throw new Error(`move refused: ${res.error}`);
+    return seat;
+  }
+
+  // --- free-for-all is one team per seat ---
+  const ffa = createGame(people(['A', 'B', 'C'], [0, 1, 2]));
+  check(
+    'a free-for-all board has one team per seat, with the same index',
+    ffa.teams.length === 3 &&
+      ffa.players.every((p, i) => p.team === i && ffa.teams[i].members.join() === `${i}`) &&
+      ffa.teamMode === false,
+  );
+
+  // --- 2v2: Coral is Ann and Cat, Sky is Bo and Dee ---
+  const twoTwo = () =>
+    createGame(people(['Ann', 'Bo', 'Cat', 'Dee'], [0, 1, 0, 1]), {
+      teams: [
+        [0, 2],
+        [1, 3],
+      ],
+      teamMode: true,
+    });
+  const g22 = twoTwo();
+  check('a 2v2 board is sized for four openings', g22.size === gridSizeFor(4), `${g22.size}`);
+  const opened22 = openAll(g22);
+  check(
+    'placement alternates team by team, members in rotation',
+    names(g22, opened22.order) === 'Ann,Bo,Cat,Dee',
+    names(g22, opened22.order),
+  );
+  const played: number[] = [];
+  for (let i = 0; i < 4; i++) played.push(playOn(g22));
+  check(
+    'and so does play: Coral-A, Sky-A, Coral-B, Sky-B',
+    names(g22, played) === 'Ann,Bo,Cat,Dee',
+    names(g22, played),
+  );
+
+  // --- a teammate plays their partner's circle ---
+  const shared = twoTwo();
+  const sharedOpen = openAll(shared);
+  const catsOpening = sharedOpen.at.get(2)!;
+  const bosOpening = sharedOpen.at.get(1)!;
+  check('the playing phase opens on Ann', shared.currentTurn === 0);
+  check(
+    "an opponent's circle is still refused",
+    !applyMove(shared, 0, bosOpening.r, bosOpening.c).ok,
+  );
+  const partnerTap = applyMove(shared, 0, catsOpening.r, catsOpening.c);
+  check(
+    'Ann can tap the circle Cat placed',
+    partnerTap.ok && partnerTap.tap?.owner === 0,
+    partnerTap.ok ? '' : partnerTap.error,
+  );
+  check(
+    'and the chain lands in the team colour, credited to the mover',
+    (partnerTap.steps?.[0]?.updates ?? []).some((u) => u.owner === 0) &&
+      (partnerTap.steps?.[0]?.updates ?? []).every((u) => u.owner === null || u.owner === 0) &&
+      shared.lastMove?.seat === 0,
+  );
+
+  // --- the opening gap holds between teammates ---
+  const gap = twoTwo();
+  applyMove(gap, 0, 0, 0); // Ann
+  applyMove(gap, 1, 6, 6); // Bo
+  const tooClose = applyMove(gap, 2, 0, 2); // Cat, two steps from Ann
+  check(
+    'a teammate may not open inside their partner’s diamond',
+    !tooClose.ok && tooClose.error === 'Too close to another player',
+    tooClose.ok ? 'it was accepted' : tooClose.error,
+  );
+  check('but three steps away is fine', applyMove(gap, 2, 0, 3).ok);
+
+  // --- 2v1: the solo player places twice ---
+  const g21 = createGame(people(['Ann', 'Bo', 'Cat'], [0, 1, 0]), {
+    teams: [[0, 2], [1]],
+    teamMode: true,
+  });
+  check('a 2v1 board is sized for the four openings it takes', g21.size === gridSizeFor(4), `${g21.size}`);
+  const opened21 = openAll(g21);
+  check(
+    'and the solo player places twice, team by team',
+    names(g21, opened21.order) === 'Ann,Bo,Cat,Bo',
+    names(g21, opened21.order),
+  );
+  check('both sides start with two circles', g21.teams.every((t) => t.placed === 2));
+  const g31 = createGame(people(['A', 'B', 'C', 'D'], [0, 1, 0, 0]), {
+    teams: [[0, 2, 3], [1]],
+    teamMode: true,
+  });
+  check(
+    'a 3v1 board is sized for six openings, not four players',
+    g31.size === gridSizeFor(6) && g31.size !== gridSizeFor(4),
+    `${g31.size}`,
+  );
+
+  // --- a dropout: only that player is out ---
+  const drop = twoTwo();
+  openAll(drop);
+  const coralBefore = drop.grid.flat().filter((cell) => cell.owner === 0).length;
+  abandonPlayer(drop, 0); // Ann, on turn
+  check(
+    "an abandoned member's turn goes to their partner",
+    drop.currentTurn === 2 && drop.players[0].status === 'abandoned',
+    `on turn: ${drop.players[drop.currentTurn].name}`,
+  );
+  check(
+    'and the team stays in, its circles still its own',
+    drop.teams[0].status === 'active' &&
+      drop.knockouts.length === 0 &&
+      drop.grid.flat().filter((cell) => cell.owner === 0).length === coralBefore,
+  );
+  const carried: number[] = [];
+  for (let i = 0; i < 4; i++) carried.push(playOn(drop));
+  check(
+    'the partner takes every one of the team’s turns',
+    names(drop, carried) === 'Cat,Bo,Cat,Dee',
+    names(drop, carried),
+  );
+  check('a restored member rejoins the rotation', restorePlayer(drop, 0) && drop.players[0].status === 'active');
+
+  // --- every member gone: the team goes grey ---
+  const six = () =>
+    createGame(people(['A1', 'B1', 'C1', 'A2', 'B2', 'C2'], [0, 1, 2, 0, 1, 2]), {
+      teams: [
+        [0, 3],
+        [1, 4],
+        [2, 5],
+      ],
+      teamMode: true,
+    });
+  const grey = six();
+  openAll(grey);
+  abandonPlayer(grey, 0);
+  abandonPlayer(grey, 3);
+  check(
+    'with every member gone the team is out, its circles grey but on the board',
+    grey.teams[0].status === 'abandoned' &&
+      grey.knockouts.map((g) => g.join()).join('|') === '0' &&
+      grey.grid.flat().some((cell) => cell.owner === 0) &&
+      grey.phase === 'playing',
+  );
+  check('and the turn has moved to another team', teamOf(grey, grey.currentTurn) !== 0);
+
+  // --- a flag is a team loss ---
+  const flag = six();
+  openAll(flag);
+  abandonTeam(flag, 1);
+  check(
+    'running out of time knocks out the whole team at once',
+    flag.teams[1].status === 'abandoned' &&
+      flag.players[1].status === 'abandoned' &&
+      flag.players[4].status === 'abandoned' &&
+      flag.knockouts.map((g) => g.join()).join('|') === '1',
+  );
+
+  // --- the winner is a team ---
+  const won = twoTwo();
+  openAll(won);
+  abandonTeam(won, 1);
+  check(
+    'the game is won by a team, named by its team index',
+    won.phase === 'ended' && won.winner === 0,
+    `${won.phase}, winner ${won.winner}`,
+  );
+}
+
 async function main() {
   placementRuleChecks();
   chaosRuleChecks();
+  teamRuleChecks();
 
   const alice = io(URL);
   const bob = io(URL);
@@ -801,6 +1018,8 @@ async function main() {
   back.disconnect();
 
   await chaosRoomChecks();
+  await teamRoomChecks();
+  await teamCupChecks();
   await lobbyHoldChecks();
   await clockChecks();
   await freePassChecks();
@@ -1032,6 +1251,297 @@ async function chaosRoomChecks() {
   );
 
   for (const s of [host, guest]) s.disconnect();
+}
+
+/**
+ * Teams as a room setting: the toggle, colours shared only while it is on, the
+ * reshuffle when it goes off, a start refused with one colour, and a single
+ * game won by a pair — with both of them banking the win.
+ */
+async function teamRoomChecks() {
+  console.log('\n  ..  teams as a room setting');
+  const socks = [io(URL), io(URL), io(URL), io(URL)];
+  const names = ['Ann', 'Bo', 'Cat', 'Dee'];
+  const made = await emitAck(socks[0], 'room:create', { name: names[0] });
+  const code: string = made.code;
+  const entries = [{ sock: socks[0], playerId: made.playerId, token: made.token }];
+  for (let i = 1; i < 4; i++) {
+    const ack = await emitAck(socks[i], 'room:join', { code, name: names[i] });
+    entries.push({ sock: socks[i], playerId: ack.playerId, token: ack.token });
+  }
+  const [host, bo, cat, dee] = socks;
+  check('a room starts in free-for-all', made.room.teamMode === false);
+  check('and a held colour is refused there', !(await emitAck(cat, 'room:color', { color: 0 })).ok);
+  const refused = await emitAck(bo, 'room:teams', { on: true });
+  check('a player cannot turn teams on', !refused.ok, refused.error ?? '');
+
+  let seen = waitFor(dee, 'room:update', (v) => v.teamMode === true);
+  check('the host turns teams on', (await emitAck(host, 'room:teams', { on: true })).ok);
+  let view = await seen;
+  check(
+    'and turning it on moves nobody',
+    view.players.map((p: any) => p.color).join() === '0,1,2,3',
+    view.players.map((p: any) => p.color).join(),
+  );
+
+  // Everybody on one colour is one team, with nobody to play.
+  for (const s of [bo, cat, dee]) {
+    check('with teams on a held colour can be shared', (await emitAck(s, 'room:color', { color: 0 })).ok);
+  }
+  const oneTeam = await emitAck(host, 'game:start');
+  check(
+    'a start with one colour is refused',
+    !oneTeam.ok && oneTeam.error === 'Pick at least two teams',
+    oneTeam.error ?? 'it started',
+  );
+
+  // Off again: the earliest joiner keeps the shared colour, everyone else is
+  // handed a free one.
+  seen = waitFor(dee, 'room:update', (v) => v.teamMode === false);
+  check('the host turns teams off', (await emitAck(host, 'room:teams', { on: false })).ok);
+  view = await seen;
+  const offColors: number[] = view.players.map((p: any) => p.color);
+  check(
+    'turning it off gives every duplicate but the earliest a free colour',
+    offColors[0] === 0 && new Set(offColors).size === 4,
+    offColors.join(),
+  );
+  check('and sharing is refused again', !(await emitAck(cat, 'room:color', { color: 0 })).ok);
+
+  // A 2v2 with a clock: Coral is Ann and Cat, Sky is Bo and Dee.
+  await emitAck(host, 'room:teams', { on: true });
+  await emitAck(host, 'room:timeControl', { id: '5+0' });
+  await emitAck(bo, 'room:color', { color: 1 });
+  await emitAck(cat, 'room:color', { color: 0 });
+  seen = waitFor(host, 'room:update', (v) => v.players.map((p: any) => p.color).join() === '0,1,0,1');
+  await emitAck(dee, 'room:color', { color: 1 });
+  await seen;
+
+  const startedP = waitFor(host, 'game:started');
+  const dealt = waitFor(host, 'room:update', (r) => r.status === 'ingame');
+  check('a 2v2 starts', (await emitAck(host, 'game:start')).ok);
+  let game = (await startedP).game;
+  await dealt;
+  check(
+    'dealt as two teams of two, each one colour',
+    game.teamMode === true &&
+      game.teams.length === 2 &&
+      game.teams.every(
+        (t: any) =>
+          t.members.length === 2 && t.members.every((m: number) => game.players[m].color === t.color),
+      ),
+  );
+  check('on a board sized for four openings', game.size === gridSizeFor(4), `${game.size}`);
+  check(
+    'with one clock per team, run by the member on turn',
+    game.clock?.remaining.length === 2 && game.clock.running === game.players[game.currentTurn].team,
+  );
+  const { socks: seat } = seating(game, entries);
+  await drawOver();
+
+  const teamSeq: number[] = [];
+  const openingAt = new Map<number, { r: number; c: number }>();
+  const seatSeq: number[] = [];
+  const move = async (at?: { r: number; c: number }) => {
+    const s: number = game.currentTurn;
+    const where = at ?? quietMove(game, game.players[s].team);
+    const upd = waitFor(host, 'game:update', (u) => u.reason === 'move');
+    const res = await emitAck(seat[s], 'game:move', where);
+    if (!res.ok) throw new Error(`team move refused: ${res.error}`);
+    const done = await upd;
+    await boardFree(done);
+    if (game.phase === 'placement') openingAt.set(s, where);
+    seatSeq.push(s);
+    teamSeq.push(game.players[s].team);
+    game = done.game;
+    return done;
+  };
+  for (let i = 0; i < 4; i++) await move();
+  check(
+    'placement alternates between the teams',
+    teamSeq.join() === '0,1,0,1',
+    teamSeq.join(),
+  );
+  check(
+    'and every member opens once, three steps from everybody, teammates included',
+    new Set(seatSeq).size === 4 &&
+      [...openingAt.values()].every((a, i, all) =>
+        all.every((b, j) => i === j || Math.abs(a.r - b.r) + Math.abs(a.c - b.c) >= 3),
+      ),
+  );
+  const firstMover: number = game.currentTurn;
+  const partner = game.teams[game.players[firstMover].team].members.find((m: number) => m !== firstMover);
+  const partnerOpening = openingAt.get(partner)!;
+  const tapped = await move(partnerOpening);
+  check(
+    "a member can play the circle their partner placed",
+    tapped.move.playerIndex === firstMover && tapped.move.tap.owner === game.players[firstMover].team,
+  );
+  for (let i = 0; i < 3; i++) await move();
+  check(
+    'turns go Coral-A, Sky-A, Coral-B, Sky-B',
+    seatSeq.slice(4).join() === seatSeq.slice(0, 4).join(),
+    seatSeq.slice(4).map((s) => game.players[s].name).join(','),
+  );
+
+  // A walkout knocks out only that player: the partner carries on. The pair
+  // walking out is the one the host is not on, since the host's socket is the
+  // one listening.
+  const hostSeat = game.players.findIndex((p: any) => p.id === made.playerId);
+  const skyTeam = 1 - game.players[hostSeat].team;
+  const [skyA, skyB] = game.teams[skyTeam].members;
+  let gone = waitFor(host, 'game:update', (u) => u.reason === 'abandon');
+  seat[skyA].emit('room:leave');
+  game = (await gone).game;
+  check(
+    'a member walking out leaves their team in, circles and all',
+    game.players[skyA].status === 'abandoned' &&
+      game.teams[skyTeam].status === 'active' &&
+      game.grid.flat().some((cell: any) => cell.owner === skyTeam),
+  );
+
+  // Both out: the other team takes it, and both of them bank it.
+  gone = waitFor(host, 'game:update', (u) => u.game.phase === 'ended');
+  const banked = waitFor(host, 'room:update', (v) =>
+    v.players.filter((p: any) => p.wins === 1).length === 2,
+  );
+  seat[skyB].emit('room:leave');
+  game = (await gone).game;
+  check('the game is won by a team', game.winner === 1 - skyTeam, `winner ${game.winner}`);
+  const tally = await banked;
+  const winners = game.teams[1 - skyTeam].members.map((m: number) => game.players[m].id);
+  check(
+    'and every member of it banks the win and the streak',
+    winners.every((id: string) => {
+      const p = tally.players.find((q: any) => q.id === id);
+      return p?.wins === 1 && p?.streak === 1;
+    }),
+  );
+
+  for (const s of socks) s.disconnect();
+}
+
+/**
+ * A three-round cup played in teams. Each round is ended by the Sky pair both
+ * dropping twice — the second drop gets no grace, so the table steps past them
+ * — and coming back before the next deal, so they stay in the cup. Coral wins
+ * all three, and its two members finish level at the top: which in a free-for-
+ * all cup is a decider, and in a team cup is simply one team winning.
+ */
+async function teamCupChecks() {
+  console.log('\n  ..  a cup played in teams');
+  const names = ['Ann', 'Bo', 'Cat', 'Dee'];
+  const colors = [0, 1, 0, 1];
+  const host = io(URL);
+  const made = await emitAck(host, 'room:create', { name: names[0] });
+  const code: string = made.code;
+  const byId = new Map<string, { sock: Socket; token: string; name: string }>();
+  byId.set(made.playerId, { sock: host, token: made.token, name: names[0] });
+  const all: Socket[] = [host];
+  for (let i = 1; i < 4; i++) {
+    const sock = io(URL);
+    all.push(sock);
+    const ack = await emitAck(sock, 'room:join', { code, name: names[i] });
+    byId.set(ack.playerId, { sock, token: ack.token, name: names[i] });
+  }
+  await emitAck(host, 'room:teams', { on: true });
+  for (const [, e] of byId) await emitAck(e.sock, 'room:color', { color: colors[names.indexOf(e.name)] });
+  await emitAck(host, 'room:tournament', { rounds: 3 });
+
+  const idOf = (name: string) => [...byId.entries()].find(([, e]) => e.name === name)![0];
+  const coralIds = [idOf('Ann'), idOf('Cat')];
+
+  let startedP = waitFor(host, 'game:started');
+  check('a team cup starts', (await emitAck(host, 'game:start')).ok);
+  let lastTable: any = null;
+  for (let round = 1; round <= 3; round++) {
+    let game = (await startedP).game;
+    await drawOver();
+    const socketOf = (s: number) => byId.get(game.players[s].id)!;
+    const sky = game.players.find((p: any) => p.color === 1).team;
+
+    // The room update the round's result rides in on: this round's figures in,
+    // and either the countdown to the next or the cup over.
+    const scored = waitFor(
+      host,
+      'room:update',
+      (v) =>
+        v.tournament?.round === round &&
+        v.tournament.standings.some((r: any) => r.gained !== null) &&
+        (v.tournament.nextIn !== null || v.tournament.finished),
+    );
+    while (game.phase !== 'ended') {
+      const s: number = game.currentTurn;
+      if (game.players[s].team !== sky) {
+        const upd = waitFor(host, 'game:update', (u) => u.reason === 'move');
+        await emitAck(socketOf(s).sock, 'game:move', quietMove(game, game.players[s].team));
+        const done = await upd;
+        await boardFree(done);
+        game = done.game;
+        continue;
+      }
+      // Drop once and come back, then drop again: no grace the second time.
+      const e = socketOf(s);
+      const pausedP = waitFor(host, 'game:update', (u) => u.reason === 'pause');
+      e.sock.disconnect();
+      await pausedP;
+      const again = io(URL);
+      all.push(again);
+      const held = await emitAck(again, 'room:rejoin', { code, token: e.token });
+      if (!held.ok) throw new Error(`a first drop was not waited for: ${held.error}`);
+      const goneP = waitFor(host, 'game:update', (u) => u.reason === 'abandon');
+      again.disconnect();
+      game = (await goneP).game;
+    }
+    const table = await scored;
+    lastTable = table;
+    // Back before the next deal, so the cup still has them.
+    for (const [id, e] of byId) {
+      if (e.sock.connected) continue;
+      const back = io(URL);
+      all.push(back);
+      const ret = await emitAck(back, 'room:rejoin', { code, token: e.token });
+      if (!ret.ok) throw new Error(`could not come back to the cup: ${ret.error}`);
+      byId.set(id, { ...e, sock: back });
+    }
+    const rows = table.tournament.standings;
+    if (round === 1) {
+      check(
+        'the standings have one row per team, naming both members',
+        rows.length === 2 && rows.every((r: any) => r.playerIds.length === 2 && r.names.length === 2),
+        rows.map((r: any) => r.names.join(' & ')).join(' / '),
+      );
+      check(
+        'and the round is paid per team: 5 to the winners, 3 to the pair behind',
+        rows[0].color === 0 && rows[0].points === 5 && rows[0].gained === 5 && rows[1].points === 3,
+        rows.map((r: any) => `${r.points}`).join(' / '),
+      );
+    }
+    if (round < 3) {
+      startedP = waitFor(host, 'game:started');
+      const skipped = await emitAck(host, 'game:nextRound');
+      if (!skipped.ok) throw new Error(`could not deal round ${round + 1}: ${skipped.error}`);
+    }
+  }
+  const t = lastTable.tournament;
+  check(
+    'two teammates level at the top call no decider',
+    t.finished === true && t.decider === false,
+    `finished ${t.finished}, decider ${t.decider}`,
+  );
+  check(
+    'and the cup goes to every member of the winning team',
+    t.championIds.length === 2 && coralIds.every((id) => t.championIds.includes(id)),
+  );
+  check(
+    'with the same points banked for each of them',
+    t.standings[0].points === 15 && t.standings[1].points === 9,
+    t.standings.map((r: any) => r.points).join(' / '),
+  );
+  const winsFor = lastTable.players.filter((p: any) => coralIds.includes(p.id)).map((p: any) => p.wins);
+  check('both of them take a trophy', winsFor.join() === '1,1', winsFor.join());
+
+  for (const s of all) s.disconnect();
 }
 
 /**
@@ -1914,10 +2424,12 @@ async function cupReturnChecks() {
     next.players.map((p: any) => p.name).join(', '),
   );
   const table = await tableP;
-  const row = table.tournament.standings.find((s: any) => s.playerId === r.outId);
+  const row = table.tournament.standings.find((s: any) => s.playerIds.includes(r.outId));
   check('the cup never struck them out', row !== undefined && row.gone === false);
   // The one who chose to go is a different matter, and still gone for good.
-  const walker = table.tournament.standings.find((s: any) => s.playerId !== r.outId && s.gone);
+  const walker = table.tournament.standings.find(
+    (s: any) => !s.playerIds.includes(r.outId) && s.gone,
+  );
   check('unlike the one who walked out', walker !== undefined);
 
   for (const s of r.all) s.disconnect();

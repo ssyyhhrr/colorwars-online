@@ -4,7 +4,11 @@ export type Phase = 'placement' | 'playing' | 'ended';
 export type PlayerStatus = 'active' | 'abandoned' | 'eliminated';
 
 export interface Cell {
-  /** Seat index of the owning player, or null when empty. */
+  /**
+   * Team index of the owner, or null when empty. A circle belongs to a side,
+   * not to a seat: in team mode every member of a team plays the same circles.
+   * In free-for-all every seat is its own team and the two indices agree.
+   */
   owner: number | null;
   dots: number;
   /**
@@ -31,6 +35,34 @@ export interface GamePlayer {
   hasMoved: boolean;
   /** Index into PLAYER_COLORS. Chosen in the lobby, so not the seat number. */
   color: number;
+  /** Index into `GameState.teams` of the side this seat plays for. */
+  team: number;
+}
+
+/**
+ * One side of the table. In free-for-all there is one per seat, holding just
+ * that seat, and its index is the seat's own. In team mode it is everyone who
+ * picked the same colour in the lobby.
+ *
+ * Everything about the board and the result is keyed by team — who owns a
+ * circle, the counts, the knockouts, the winner, the clocks. Everything about
+ * people is keyed by seat.
+ */
+export interface GameTeam {
+  /** Index into PLAYER_COLORS, shared by every member. */
+  color: number;
+  /** Seat indices of the members, in the order they take the team's turns. */
+  members: number[];
+  /** Index into `members` of who plays this team's next turn. */
+  next: number;
+  /** Openings this team has put down. Every team gets the same number. */
+  placed: number;
+  /**
+   * Still in, walked out (every member gone — circles grey, still capturable),
+   * or knocked off the board. A team is only `abandoned` once every member is
+   * out: a partner carries on for anybody who drops.
+   */
+  status: PlayerStatus;
 }
 
 /** A chess clock's settings: what everyone starts with, and what a move buys back. */
@@ -43,10 +75,14 @@ export interface TimeControl {
 }
 
 export interface ClockState {
-  /** What is left on each seat's clock, true as of the moment this was sent. */
+  /**
+   * What is left on each team's clock, true as of the moment this was sent. One
+   * clock per team, run by whichever member is on turn — in free-for-all that
+   * is one per seat.
+   */
   remaining: number[];
   /**
-   * The seat holding the clock, or null when nobody is: the game is paused for
+   * The team holding the clock, or null when nobody is: the game is paused for
    * a player who dropped, or it is over. The receiver counts the running seat
    * down from when this arrived rather than from a timestamp, so nothing here
    * needs the two machines to agree what the time is.
@@ -97,9 +133,21 @@ export interface GameState {
   shapeId: string;
   grid: Cell[][];
   players: GamePlayer[];
+  /**
+   * The sides, in turn order. One per seat in free-for-all, with the same index
+   * as that seat; see `GameTeam`.
+   */
+  teams: GameTeam[];
+  /**
+   * Whether this board is being played in teams. Only ever changes wording and
+   * layout on the client: the rules read `teams` either way, and a free-for-all
+   * board is simply one where every team has one member.
+   */
+  teamMode: boolean;
   /** Seat index of the player whose turn it is. */
   currentTurn: number;
   phase: Phase;
+  /** Team index of the side that won, or null for nobody. */
   winner: number | null;
   /** The clocks, or null when the room is playing untimed. */
   clock: ClockState | null;
@@ -118,8 +166,8 @@ export interface GameState {
    */
   lastMove: LastMove | null;
   /**
-   * Who went out, worst first, in groups: everything in one group left at the
-   * same moment and there is no order within it — a chain can empty two players'
+   * Which teams went out, worst first, in groups — team indices, which are seat
+   * indices in free-for-all: everything in one group left at the same moment and there is no order within it — a chain can empty two players'
    * last circles in the same pass. Part of the state rather than read off the
    * move broadcast, so a board picked up part way through knows the finishing
    * order too; see `placesInRound`.
@@ -210,7 +258,10 @@ export interface LobbyPlayer {
   id: string;
   name: string;
   connected: boolean;
-  /** Index into PLAYER_COLORS, unique within the room. */
+  /**
+   * Index into PLAYER_COLORS. Unique within the room in free-for-all; in team
+   * mode several players can hold one, and a colour is a team.
+   */
   color: number;
   /**
    * Games won in this room. Room-scoped and bound to the seat: it starts at
@@ -227,10 +278,15 @@ export interface LobbyPlayer {
   streak: number;
 }
 
-/** One row of a cup's standings. */
+/**
+ * One row of a cup's standings: one side of the table. A single entrant in
+ * free-for-all; every member of a team, when the cup is played in teams.
+ */
 export interface TournamentStanding {
-  playerId: string;
-  name: string;
+  /** Every member's id, in the order they entered the cup. */
+  playerIds: string[];
+  /** Their names, in the same order. */
+  names: string[];
   color: number;
   /** Points banked over completed rounds. */
   points: number;
@@ -241,7 +297,7 @@ export interface TournamentStanding {
    * 0 for an entrant who has left — their points stand, but the place does not.
    */
   place: number;
-  /** They have left the cup: points frozen, not eligible to win it. */
+  /** Every member has left the cup: points frozen, not eligible to win it. */
   gone: boolean;
 }
 
@@ -260,7 +316,11 @@ export interface TournamentView {
    * of a round for free.
    */
   standings: TournamentStanding[];
-  /** Who took the cup. Empty until it is over; more than one only if a decider produced nobody. */
+  /**
+   * Who took the cup, as player ids — every member of the champion team in team
+   * mode. Empty until it is over; more than one side only if a decider produced
+   * nobody.
+   */
   championIds: string[];
   /**
    * How long until the next round deals itself, from the moment this was sent, or
@@ -293,6 +353,12 @@ export interface RoomView {
    * power-ups is worth knowing before it appears.
    */
   chaos: boolean;
+  /**
+   * Whether the host has turned teams on. Sent to everyone for the same reason
+   * chaos is: it changes what the colour picker means — with it on, everybody
+   * who picks the same colour plays as one side.
+   */
+  teamMode: boolean;
   /** The host's choice of cup length, or null for single games. Set in the lobby. */
   tournamentRounds: number | null;
   /** The cup in progress, or null when the room is playing single games. */

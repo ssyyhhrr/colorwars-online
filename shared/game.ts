@@ -6,6 +6,8 @@ import type {
   ExplosionStep,
   GamePlayer,
   GameState,
+  GameTeam,
+  Phase,
 } from './types';
 import { DEFAULT_SHAPE_ID, isPlayable, mapShapeById, playableMask } from './mapShapes';
 import { POWER_UP_WEIGHT_TOTAL, type PowerUpKind, drawPowerUp } from './powerups';
@@ -56,6 +58,15 @@ export interface CreateGameOptions {
   shapeId?: string;
   /** Whether power-up drops land on this board; see `shared/powerups`. */
   chaos?: boolean;
+  /**
+   * The sides, as groups of indices into `players`: the groups in turn order,
+   * each group in the order its members take the team's turns. Absent is
+   * free-for-all — one team per player, in seat order — which is what makes a
+   * team index and a seat index the same number there.
+   */
+  teams?: number[][];
+  /** Whether the room is playing in teams. Wording only; see `GameState.teamMode`. */
+  teamMode?: boolean;
 }
 
 /**
@@ -71,7 +82,16 @@ export function createGame(
   // the room has already agreed to start, and a board is a better answer than a
   // dead lobby.
   const shapeId = mapShapeById(opts.shapeId)?.id ?? DEFAULT_SHAPE_ID;
-  const size = gridSizeFor(players.length, shapeId);
+  const groups = opts.teams ?? players.map((_, i) => [i]);
+  // Every team places as many openings as the biggest one has members, so the
+  // board is sized for the openings actually going down. That is the player
+  // count in free-for-all and with even teams; a 2v1 places four.
+  const largest = Math.max(1, ...groups.map((g) => g.length));
+  const size = gridSizeFor(groups.length * largest, shapeId);
+  const teamOfSeat = new Array<number>(players.length).fill(0);
+  groups.forEach((g, t) => g.forEach((seat) => (teamOfSeat[seat] = t)));
+  // Seat 0 opens in free-for-all; in teams the first team's first member does.
+  const opener = groups[0]?.[0] ?? 0;
   return {
     size,
     shapeId,
@@ -81,18 +101,32 @@ export function createGame(
     // Colours come from the lobby and are fixed for the game: shuffling seats
     // must not shuffle who is which colour.
     players: players.map(
-      (p): GamePlayer => ({
+      (p, i): GamePlayer => ({
         id: p.id,
         name: p.name,
         status: 'active',
         hasPlaced: false,
         hasMoved: false,
         color: p.color,
+        team: teamOfSeat[i],
       }),
     ),
-    // Seat 0 opens. The seats themselves are the draw, so the chips row reads
-    // left to right as the order of play — first name first.
-    currentTurn: 0,
+    // A team's colour is its members' colour — they all picked it to be on it.
+    // The first team has already taken its first turn, so its rotation starts
+    // one member along.
+    teams: groups.map(
+      (members, t): GameTeam => ({
+        color: players[members[0]]?.color ?? 0,
+        members: [...members],
+        next: t === 0 ? 1 % Math.max(1, members.length) : 0,
+        placed: 0,
+        status: 'active',
+      }),
+    ),
+    teamMode: opts.teamMode ?? false,
+    // The first team's first member opens. The order itself is the draw, so the
+    // chips row reads left to right as the order of play — first name first.
+    currentTurn: opener,
     phase: 'placement',
     winner: null,
     // Untimed unless the room hands it a clock: the game rules know nothing
@@ -112,6 +146,69 @@ export function createGame(
 /** Mutation-safe phase check (TS can't see that helper calls may end the game). */
 export function isEnded(state: GameState): boolean {
   return state.phase === 'ended';
+}
+
+/**
+ * The team a seat plays for, or -1 for no seat at all. In free-for-all this is
+ * the seat itself.
+ */
+export function teamOf(state: GameState, seat: number): number {
+  return state.players[seat]?.team ?? -1;
+}
+
+/**
+ * How many openings every team places: the size of the biggest team. One in
+ * free-for-all and with even teams; in a 2v1 the solo player places twice, so
+ * neither side starts with more circles than the other.
+ */
+export function maxTeamSize(state: GameState): number {
+  return Math.max(1, ...state.teams.map((t) => t.members.length));
+}
+
+/**
+ * Hand the team its turn: the next member in its rotation who is still in,
+ * skipping anybody who is not. False, and nothing changed, if nobody is.
+ */
+function takeTurn(state: GameState, t: number): boolean {
+  const team = state.teams[t];
+  const n = team.members.length;
+  for (let i = 0; i < n; i++) {
+    const at = (team.next + i) % n;
+    const seat = team.members[at];
+    if (state.players[seat]?.status === 'active') {
+      state.currentTurn = seat;
+      team.next = (at + 1) % n;
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * The phase this seat's next turn falls in — the turn on now, if it is theirs.
+ * The game's phase, except for somebody whose team has used up its openings
+ * (or will have by the time their turn comes round) while others are still
+ * opening: their next turn is the first of the game proper.
+ */
+export function nextTurnPhase(state: GameState, seat: number): Phase {
+  if (state.phase !== 'placement' || seat === state.currentTurn) return state.phase;
+  const t = teamOf(state, seat);
+  const team = state.teams[t];
+  if (!team) return state.phase;
+  // Openings this team still has to put down after whatever is on now.
+  let left = maxTeamSize(state) - team.placed;
+  if (teamOf(state, state.currentTurn) === t) left -= 1;
+  // Walk the rotation from whoever plays the team's next turn, counting the
+  // turns until this seat's.
+  const n = team.members.length;
+  let k = 0;
+  for (let i = 0; i < n; i++) {
+    const m = team.members[(team.next + i) % n];
+    if (state.players[m]?.status !== 'active') continue;
+    if (m === seat) return k < left ? 'placement' : 'playing';
+    k++;
+  }
+  return 'playing';
 }
 
 export interface MoveOutcome {
@@ -303,34 +400,46 @@ export function applyMove(
     if (placementBlocked(state, r, c)) {
       return { ok: false, error: 'Too close to another player' };
     }
-    cell.owner = playerIndex;
+    cell.owner = player.team;
     cell.dots = 3;
     player.hasPlaced = true;
-    const tap: CellUpdate = { r, c, dots: 3, owner: playerIndex };
+    state.teams[player.team].placed += 1;
+    const tap: CellUpdate = { r, c, dots: 3, owner: player.team };
     state.lastMove = { r, c, seat: playerIndex };
     advancePlacement(state, deps);
     return { ok: true, tap, steps: [] };
   }
 
-  if (cell.owner !== playerIndex) return { ok: false, error: 'Tap one of your own circles' };
+  // The team's, not the seat's: on your turn any circle of your colour is yours
+  // to play, including one your partner put down or took.
+  const team = player.team;
+  if (cell.owner !== team) {
+    return {
+      ok: false,
+      error: state.teamMode ? "Tap one of your team's circles" : 'Tap one of your own circles',
+    };
+  }
 
   // Read before anything moves. The chain rewrites ownership across the board
   // and `updateEliminations` rewrites statuses, so every one of these is a
-  // different answer a few lines down.
+  // different answer a few lines down. All by team: it is sides that are ahead
+  // or behind, not seats.
   const countsBefore = cellCounts(state);
-  const activeBefore = state.players
+  const activeBefore = state.teams
     .map((_, i) => i)
-    .filter((i) => state.players[i].status === 'active');
-  const everyoneMoved = activeBefore.every((i) => state.players[i].hasMoved);
+    .filter((i) => state.teams[i].status === 'active');
+  const everyoneMoved = activeBefore.every((t) =>
+    state.teams[t].members.some((m) => state.players[m].hasMoved),
+  );
 
   cell.dots += 1;
-  const tap: CellUpdate = { r, c, dots: cell.dots, owner: playerIndex };
+  const tap: CellUpdate = { r, c, dots: cell.dots, owner: team };
   // Where they tapped, not what it did. A chain can travel right across the
   // board, and the square it started from is the one that gets lost.
   state.lastMove = { r, c, seat: playerIndex };
   player.hasMoved = true;
   const steps: ExplosionStep[] = [];
-  if (cell.dots >= 4) explodeChain(state, r, c, playerIndex, steps, deps);
+  if (cell.dots >= 4) explodeChain(state, r, c, team, playerIndex, steps, deps);
   updateEliminations(state);
 
   const callouts: Callout[] = [];
@@ -357,14 +466,15 @@ export function applyMove(
     if (step.effect) callouts.push({ seat: playerIndex, kind: step.effect.kind, step: i });
   });
 
-  // Was the mover properly behind, and did this actually take something back?
-  const mine = countsBefore[playerIndex];
+  // Was the mover's side properly behind, and did this actually take something
+  // back?
+  const mine = countsBefore[team];
   const activeCounts = activeBefore.map((i) => countsBefore[i]);
   const leader = Math.max(...activeCounts);
   const countsAfter = cellCounts(state);
   const takenBack =
-    countsBefore.reduce((sum, n, i) => (i === playerIndex ? sum : sum + n), 0) -
-    countsAfter.reduce((sum, n, i) => (i === playerIndex ? sum : sum + n), 0);
+    countsBefore.reduce((sum, n, i) => (i === team ? sum : sum + n), 0) -
+    countsAfter.reduce((sum, n, i) => (i === team ? sum : sum + n), 0);
   const letBackIn =
     everyoneMoved &&
     steps.length >= 1 &&
@@ -416,7 +526,10 @@ function explodeChain(
   state: GameState,
   startR: number,
   startC: number,
+  /** The mover's team: the owner every square this chain lands on takes. */
   byPlayer: number,
+  /** The mover's seat, which is who a power-up going off is credited to. */
+  mover: number,
   steps: ExplosionStep[],
   deps?: MoveDeps,
 ): void {
@@ -504,7 +617,7 @@ function explodeChain(
     // a pickup bends the cascade that found it.
     while (pending.length > 0 && guard++ < MAX_CHAIN) {
       const hit = pending.shift()!;
-      steps.push(applyEffect(state, hit, byPlayer, next, pending, playable, deps));
+      steps.push(applyEffect(state, hit, byPlayer, mover, next, pending, playable, deps));
       if (!opponentCellsRemain(state, byPlayer)) return; // conquered mid-effect
     }
 
@@ -543,7 +656,10 @@ function noteInto(state: GameState, into: Map<string, CellUpdate>) {
 function applyEffect(
   state: GameState,
   hit: Collected,
+  /** The mover's team, which everything this effect claims goes to. */
   byPlayer: number,
+  /** The mover's seat, for the callout. */
+  mover: number,
   next: Map<string, ExplodedCell>,
   pending: Collected[],
   playable: boolean[][],
@@ -683,13 +799,17 @@ function applyEffect(
   return {
     exploded: [],
     updates: [...touched.values()],
-    effect: { kind, r, c, seat: byPlayer },
+    effect: { kind, r, c, seat: mover },
   };
 }
 
-/** Seats still taking turns. Sizes both the drop lap and the cap on live drops. */
+/**
+ * Sides still taking turns. Sizes both the drop lap and the cap on live drops —
+ * by team, since a lap of the table is one turn per team however many people
+ * are on it.
+ */
 function activeCount(state: GameState): number {
-  return state.players.filter((p) => p.status === 'active').length;
+  return state.teams.filter((t) => t.status === 'active').length;
 }
 
 /**
@@ -769,27 +889,27 @@ function opponentCellsRemain(state: GameState, byPlayer: number): boolean {
  * rather than a special case.
  */
 function advancePlacement(state: GameState, deps?: MoveDeps): void {
-  // One pass over the seats, wrapping round. Placement starts at seat 0 and
-  // runs up the order, so the wrap never has to look behind the current seat
-  // for somebody skipped — it is what ends the phase, by coming all the way
-  // round and finding nobody left to place.
-  const n = state.players.length;
+  // One pass over the teams, wrapping round, to the next one still in with an
+  // opening left to place — and within it, to its next member still in. Every
+  // team places `maxTeamSize` openings, team by team exactly as play goes, so a
+  // solo player facing a pair places twice. Coming all the way round and
+  // finding nobody left to place is what ends the phase.
+  const quota = maxTeamSize(state);
+  const n = state.teams.length;
+  const from = Math.max(0, teamOf(state, state.currentTurn));
   for (let i = 1; i <= n; i++) {
-    const idx = (state.currentTurn + i) % n;
-    const p = state.players[idx];
-    if (p.status === 'active' && !p.hasPlaced) {
-      state.currentTurn = idx;
-      return;
-    }
+    const t = (from + i) % n;
+    const team = state.teams[t];
+    if (team.status === 'active' && team.placed < quota && takeTurn(state, t)) return;
   }
   state.phase = 'playing';
-  // Only reachable when somebody abandoned during placement, but it is a real
-  // path out of the game and must not leave a seat with no finishing place.
+  // Only reachable when a whole team walked out during placement, but it is a
+  // real path out of the game and must not leave a team with no finishing place.
   const out: number[] = [];
-  state.players.forEach((p, i) => {
-    if (p.status === 'active' && !p.hasPlaced) {
-      p.status = 'eliminated';
-      out.push(i);
+  state.teams.forEach((team, t) => {
+    if (team.status === 'active' && team.placed === 0) {
+      eliminateTeam(state, t);
+      out.push(t);
     }
   });
   if (out.length) state.knockouts.push(out);
@@ -802,20 +922,32 @@ function advancePlacement(state: GameState, deps?: MoveDeps): void {
   scheduleDrop(state, deps);
 }
 
+/**
+ * On to the next team in order that is still in, and to that team's next
+ * member still in. In free-for-all every team is one seat, so this is simply
+ * the next seat round the table.
+ */
 export function advanceTurn(state: GameState): void {
   if (state.phase === 'ended') return;
-  const n = state.players.length;
+  const n = state.teams.length;
+  const from = Math.max(0, teamOf(state, state.currentTurn));
   for (let i = 1; i <= n; i++) {
-    const idx = (state.currentTurn + i) % n;
-    if (state.players[idx].status === 'active') {
-      state.currentTurn = idx;
-      return;
-    }
+    const t = (from + i) % n;
+    if (state.teams[t].status === 'active' && takeTurn(state, t)) return;
+  }
+}
+
+/** A team knocked off the board: it and everyone still playing for it are out. */
+function eliminateTeam(state: GameState, t: number): void {
+  const team = state.teams[t];
+  team.status = 'eliminated';
+  for (const m of team.members) {
+    if (state.players[m].status === 'active') state.players[m].status = 'eliminated';
   }
 }
 
 /**
- * Cells per seat on a bare grid. Split out of `cellCounts` so that a board part
+ * Cells per team on a bare grid — per seat in free-for-all. Split out of `cellCounts` so that a board part
  * way through playing a move out can count what it is actually drawing, without
  * having to synthesise a whole `GameState` around it.
  */
@@ -832,21 +964,22 @@ export function gridCounts(grid: Cell[][], seats: number): number[] {
 }
 
 export function cellCounts(state: GameState): number[] {
-  return gridCounts(state.grid, state.players.length);
+  return gridCounts(state.grid, state.teams.length);
 }
 
 export function updateEliminations(state: GameState): void {
   if (state.phase === 'playing') {
     const counts = cellCounts(state);
     const out: number[] = [];
-    state.players.forEach((p, i) => {
-      if (p.status === 'active' && p.hasPlaced && counts[i] === 0) {
-        p.status = 'eliminated';
-        out.push(i);
+    // A team is out when its colour is off the board — not a member, a team.
+    state.teams.forEach((team, t) => {
+      if (team.status === 'active' && team.placed > 0 && counts[t] === 0) {
+        eliminateTeam(state, t);
+        out.push(t);
       }
     });
-    // One group, not one per seat: everything here went at the same moment, and
-    // the order this loop happened to visit the seats in is not an order.
+    // One group, not one per team: everything here went at the same moment,
+    // and the order this loop happened to visit them in is not an order.
     if (out.length) state.knockouts.push(out);
   }
   checkWinner(state);
@@ -854,56 +987,96 @@ export function updateEliminations(state: GameState): void {
 
 function checkWinner(state: GameState): void {
   if (state.phase === 'ended') return;
-  const activeSeats: number[] = [];
-  state.players.forEach((p, i) => {
-    if (p.status === 'active') activeSeats.push(i);
+  const activeTeams: number[] = [];
+  state.teams.forEach((team, t) => {
+    if (team.status === 'active') activeTeams.push(t);
   });
-  if (activeSeats.length <= 1) {
+  if (activeTeams.length <= 1) {
     state.phase = 'ended';
-    state.winner = activeSeats.length === 1 ? activeSeats[0] : null;
+    state.winner = activeTeams.length === 1 ? activeTeams[0] : null;
   }
 }
 
-/** Player left or timed out reconnecting: circles go grey but stay capturable. */
+/** The turn moves on past a team that has just gone out, as the phase does it. */
+function passTurn(state: GameState): void {
+  if (state.phase === 'placement') advancePlacement(state);
+  else advanceTurn(state);
+}
+
+/**
+ * Player left or timed out reconnecting. Only that player is out: while their
+ * team has anybody left, the team keeps its colour and its remaining members
+ * take all of its turns — including this one, if it was theirs. Once nobody is
+ * left the team's circles go grey but stay capturable.
+ */
 export function abandonPlayer(state: GameState, playerIndex: number): void {
   const p = state.players[playerIndex];
   if (!p || p.status !== 'active' || state.phase === 'ended') return;
   p.status = 'abandoned';
-  // Placed where they stood, the moment they went: a player who walks out with
-  // three still standing genuinely did outlast the two already gone. Its own
-  // single-seat group, before anything else this call may knock out — the
-  // abandoner went first.
-  state.knockouts.push([playerIndex]);
-  if (state.currentTurn === playerIndex) {
-    if (state.phase === 'placement') {
-      advancePlacement(state);
-    } else {
-      advanceTurn(state);
-    }
+  const t = p.team;
+  const team = state.teams[t];
+  const partnerLeft = team.members.some((m) => state.players[m].status === 'active');
+  if (partnerLeft) {
+    // The team keeps its move: a partner takes the turn the leaver was on.
+    if (state.currentTurn === playerIndex) takeTurn(state, t);
+    updateEliminations(state);
+    return;
   }
+  team.status = 'abandoned';
+  // Placed where they stood, the moment they went: a team that walks out with
+  // three still standing genuinely did outlast the two already gone. Its own
+  // single-team group, before anything else this call may knock out — the
+  // abandoner went first.
+  state.knockouts.push([t]);
+  if (state.currentTurn === playerIndex) passTurn(state);
+  updateEliminations(state);
+}
+
+/**
+ * A whole team out at once — its clock ran out, which is a team loss. Every
+ * member still in is abandoned, and the team's circles go grey.
+ */
+export function abandonTeam(state: GameState, t: number): void {
+  const team = state.teams[t];
+  if (!team || team.status !== 'active' || state.phase === 'ended') return;
+  for (const m of team.members) {
+    if (state.players[m].status === 'active') state.players[m].status = 'abandoned';
+  }
+  team.status = 'abandoned';
+  state.knockouts.push([t]);
+  if (teamOf(state, state.currentTurn) === t) passTurn(state);
   updateEliminations(state);
 }
 
 /**
  * They dropped out, but they are back before anybody moved, so the board is
  * exactly as they left it — put them back in. Only reverses an abandonment: a
- * player knocked out for having no circles left stays knocked out, and a game
+ * team knocked out for having no circles left stays knocked out, and a game
  * that has already been decided stays decided.
  */
 export function restorePlayer(state: GameState, playerIndex: number): boolean {
   const p = state.players[playerIndex];
   if (!p || state.phase === 'ended' || p.status !== 'abandoned') return false;
-  // Placement closed without them: they hold no circles and can never place
-  // one now, so an "active" seat here would be one nobody can ever move for.
-  if (state.phase === 'playing' && !p.hasPlaced) return false;
+  const t = p.team;
+  const team = state.teams[t];
+  if (!team || team.status === 'eliminated') return false;
+  // Placement closed without their team: it holds no circles and can never
+  // place one now, so an "active" seat here would be one nobody can ever move
+  // for.
+  if (state.phase === 'playing' && team.placed === 0) return false;
   p.status = 'active';
-  // They are back in it, so they have no finishing place any more. Only ever
-  // reverses an abandonment, and an abandonment is always its own single-seat
-  // group, so taking the seat out and dropping any group left empty restores
-  // the order exactly as it was.
-  state.knockouts = state.knockouts
-    .map((group) => group.filter((seat) => seat !== playerIndex))
-    .filter((group) => group.length > 0);
+  // They rejoin the rotation where they always sat in it: nothing about the
+  // order changes, so their next turn comes round exactly as it would have.
+  if (team.status === 'abandoned') {
+    team.status = 'active';
+    // Back in it, so the team has no finishing place any more. Only ever
+    // reverses an abandonment, and an abandonment is always its own
+    // single-team group, so taking the team out and dropping any group left
+    // empty restores the order exactly as it was.
+    state.knockouts = state.knockouts
+      .map((group) => group.filter((x) => x !== t))
+      .filter((group) => group.length > 0);
+  }
   updateEliminations(state);
   return true;
 }
