@@ -1351,6 +1351,14 @@ export function registerHandlers(io: Server, socket: Socket): void {
     if (room.game) {
       const seat = seatOf(room.game, player.id);
       if (seat >= 0 && mayRestore) restored = restorePlayer(room.game, seat);
+      // Turned away from a grey seat: the decision stands for the rest of this
+      // game. Without this nothing remembers it — `leftAtMove` was wiped above
+      // and the next departure stamps it with the current move — so a refresh,
+      // a second rejoin or a second tab taking the seat would find it
+      // "unmoved" and hand it back to life several moves late.
+      if (seat >= 0 && !restored && room.game.players[seat].status === 'abandoned') {
+        player.forfeited = true;
+      }
       // Play is about to resume. If the turn is sitting on somebody else who
       // is away, move past them rather than handing back a stuck board.
       dropAwayPlayers(room);
