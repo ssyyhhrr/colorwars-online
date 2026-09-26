@@ -18,7 +18,21 @@ import Lobby from './components/Lobby';
 import { socket } from './socket';
 import { getVolume, isMuted, play, preload, setMuted, setVolume } from './sound';
 
-const SESSION_KEY = 'colorwars-session';
+/**
+ * Every seat this browser holds, one per room code. Kept per room because every
+ * tab on this origin shares localStorage: a tab joining one room must not
+ * overwrite the token another tab is relying on to reclaim its chair in a
+ * different one.
+ */
+const SEATS_KEY = 'colorwars-seats';
+/** Where the one seat a browser could hold lived before there was one per room. */
+const LEGACY_SESSION_KEY = 'colorwars-session';
+/**
+ * How long a seat is remembered after it was last taken or reclaimed. Rooms
+ * live only in the server's memory, so an entry this old names a room that is
+ * almost certainly gone, and nothing else would ever clear it.
+ */
+const SEAT_TTL_MS = 24 * 60 * 60 * 1000;
 
 /**
  * How long the socket may be down before it is worth saying so.
@@ -75,42 +89,83 @@ interface Session {
   name: string;
 }
 
-function loadSession(): Session | null {
+type Seats = Record<string, Session & { at: number }>;
+
+function isSession(held: any): held is Session {
+  // A session saved before seats had a key of their own has nothing that can
+  // reclaim one, so it is not a session any more.
+  return typeof held?.code === 'string' && typeof held?.token === 'string';
+}
+
+function storeSeats(seats: Seats): void {
+  localStorage.setItem(SEATS_KEY, JSON.stringify(seats));
+}
+
+/** Every seat still worth remembering, keyed by room code. */
+function loadSeats(): Seats {
+  let raw: any = null;
   try {
-    const held = JSON.parse(localStorage.getItem(SESSION_KEY) ?? 'null');
-    // A session saved before seats had a key of their own has nothing that can
-    // reclaim one, so it is not a session any more.
-    return typeof held?.code === 'string' && typeof held?.token === 'string' ? held : null;
+    raw = JSON.parse(localStorage.getItem(SEATS_KEY) ?? 'null');
   } catch {
-    return null;
+    raw = null;
   }
-}
-
-function saveSession(s: Session): void {
-  localStorage.setItem(SESSION_KEY, JSON.stringify(s));
-}
-
-function clearSession(): void {
-  localStorage.removeItem(SESSION_KEY);
+  const now = Date.now();
+  const seats: Seats = {};
+  let changed = false;
+  for (const [code, held] of Object.entries(raw && typeof raw === 'object' ? raw : {})) {
+    const at = (held as any)?.at;
+    if (isSession(held) && held.code === code && typeof at === 'number' && now - at < SEAT_TTL_MS) {
+      seats[code] = { code, token: held.token, name: held.name, at };
+    } else {
+      changed = true;
+    }
+  }
+  // The single seat from before, moved across once. A seat already held under
+  // the new key for the same room is newer, so it wins.
+  const legacy = localStorage.getItem(LEGACY_SESSION_KEY);
+  if (legacy !== null) {
+    localStorage.removeItem(LEGACY_SESSION_KEY);
+    try {
+      const old = JSON.parse(legacy);
+      if (isSession(old) && !seats[old.code]) {
+        seats[old.code] = { code: old.code, token: old.token, name: old.name, at: now };
+        changed = true;
+      }
+    } catch {
+      // Unreadable, so nothing to carry over.
+    }
+  }
+  if (changed) storeSeats(seats);
+  return seats;
 }
 
 /**
- * Forget the saved seat, but only when the seat being given up is the one it
- * holds.
- *
- * There is one session key and every tab on this origin shares it, so a tab
- * that is watching room B must not wipe the token a tab seated in room A is
- * still relying on to reclaim its chair. Clearing unconditionally did exactly
- * that: the watcher would lose the player their seat, silently, and the next
- * reconnect would have nothing left to rejoin with.
- *
- * The same line the rejoin refusal already draws for `alreadyConnected` — the
- * session in localStorage belongs to whichever tab is sitting in that room,
- * and only that tab's own room leaving it is grounds to drop it.
+ * The seat held in this room — or, with no room named, the one most recently
+ * taken or reclaimed, which is the one a bare reload is most likely to mean.
+ */
+function loadSession(code?: string): Session | null {
+  const seats = loadSeats();
+  if (code) return seats[code] ?? null;
+  return Object.values(seats).sort((a, b) => b.at - a.at)[0] ?? null;
+}
+
+/** Remember this seat, alongside any this browser holds in other rooms. */
+function saveSession(s: Session): void {
+  const seats = loadSeats();
+  seats[s.code] = { code: s.code, token: s.token, name: s.name, at: Date.now() };
+  storeSeats(seats);
+}
+
+/**
+ * Forget the seat held in this room, and only that one. A tab giving up its
+ * seat in room B has no say over a seat another tab still holds in room A.
  */
 function clearSessionFor(code: string | null | undefined): void {
-  const held = loadSession();
-  if (code && held?.code === code) clearSession();
+  if (!code) return;
+  const seats = loadSeats();
+  if (!seats[code]) return;
+  delete seats[code];
+  storeSeats(seats);
 }
 
 /** The shareable form of a room: visiting it joins the lobby or watches the game. */
@@ -468,11 +523,12 @@ export default function App() {
   useEffect(() => {
     function onConnect() {
       setConnected(true);
-      const session = loadSession();
       const linked = urlRoomCode();
       // An invite link in the address bar outranks a remembered seat in some
-      // other room: the click says where they want to be now.
-      if (!session || (linked && linked !== session.code)) {
+      // other room: the click says where they want to be now. So with a room
+      // in the URL only a seat in that room is reclaimed.
+      const session = loadSession(linked || undefined);
+      if (!session) {
         followRoomLink();
         return;
       }
@@ -504,6 +560,8 @@ export default function App() {
           followRoomLink();
           return;
         }
+        // Reclaimed, so it is the seat this browser was most recently in.
+        saveSession(session);
         setPlayerId(res.playerId);
         setRoom(res.room);
         setHostId(res.room.hostId);
@@ -551,16 +609,8 @@ export default function App() {
           return;
         }
         spectatingRef.current = false;
-        socket.emit('room:join', { code: view.code, name: savedName() }, (res: any) => {
-          if (!res?.ok) {
-            // No seat for them (room filled up). Step out of the broadcast
-            // channel too, or the next game would drag this screen along.
-            socket.emit('room:leave');
-            clearSessionFor(view.code);
-            resetToHome(res?.error ?? 'Could not join the next game');
-            return;
-          }
-          saveSession({ code: res.code, token: res.token, name: savedName() });
+        const takeSeat = (res: any, token: string, name: string) => {
+          saveSession({ code: res.code, token, name });
           setPlayerId(res.playerId);
           setRoom(res.room);
           setHostId(res.room.hostId);
@@ -572,6 +622,40 @@ export default function App() {
           setPauses([]);
           setReveal(null);
           setScreen('lobby');
+        };
+        const joinFresh = () => {
+          const name = savedName();
+          socket.emit('room:join', { code: view.code, name }, (res: any) => {
+            if (!res?.ok) {
+              // No seat for them (room filled up). Step out of the broadcast
+              // channel too, or the next game would drag this screen along.
+              socket.emit('room:leave');
+              resetToHome(res?.error ?? 'Could not join the next game');
+              return;
+            }
+            takeSeat(res, res.token, name);
+          });
+        };
+        // This browser already holds a seat in this room — another tab's, or
+        // one left behind. Taking a second seat would overwrite its token, and
+        // the tab sitting in it would lose it on its next reconnect. Ask for
+        // that seat back instead: the server hands it over only if nobody is
+        // in it.
+        const held = loadSession(view.code);
+        if (!held) {
+          joinFresh();
+          return;
+        }
+        socket.emit('room:rejoin', { code: view.code, token: held.token }, (res: any) => {
+          if (res?.ok) return takeSeat(res, held.token, held.name);
+          if (res?.alreadyConnected) {
+            socket.emit('room:leave');
+            resetToHome(res.error ?? 'Already connected in another tab');
+            return;
+          }
+          // That seat is gone, so the memory of it is too.
+          clearSessionFor(view.code);
+          joinFresh();
         });
         return;
       }
