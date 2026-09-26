@@ -479,8 +479,83 @@ export default function App() {
     [resetToHome, showToast],
   );
 
+  /**
+   * Ask for a seat this browser already holds. Handed back if nobody is in it;
+   * refused, and the saved seat kept, if another tab is sitting in it; and if
+   * the seat is gone, forgotten and `onGone` told why.
+   */
+  const rejoinSeat = useCallback(
+    (session: Session, onGone: (error?: string) => void) => {
+      socket.emit('room:rejoin', { code: session.code, token: session.token }, (res: any) => {
+        if (!res?.ok) {
+          // Another tab holds the seat, and has answered the server to say so —
+          // which is why there is nothing to retry here. A seat still held by a
+          // connection nobody is behind is handed back rather than refused, so
+          // this is the case where somebody really is sitting in it.
+          //
+          // It is alive, not lost. The session in localStorage is that tab's
+          // key to reclaiming it on its next reconnect, so it must survive this
+          // tab — and this tab must not take a second seat in the same room
+          // either.
+          if (res?.alreadyConnected) {
+            setScreen((s) => (s === 'home' ? s : 'home'));
+            showToast(res.error ?? 'Already connected in another tab');
+            return;
+          }
+          clearSessionFor(session.code);
+          onGone(res?.error);
+          return;
+        }
+        // Reclaimed, so it is the seat this browser was most recently in.
+        saveSession(session);
+        setPlayerId(res.playerId);
+        setRoom(res.room);
+        setHostId(res.room.hostId);
+        setPauses(res.pauses ?? []);
+        setMoveEvent(null);
+        setSettledSeq(0);
+        setHeldUntil(Date.now() + (res.heldFor ?? 0));
+        setSpectating(false);
+        spectatingRef.current = false;
+        setInvite(null);
+        rememberRoomInUrl(res.code);
+        if (res.game) {
+          setGame(res.game);
+          setDealSeq((n) => n + 1);
+          setScreen('game');
+          // Back in their own chair, but the game went on without them: say so,
+          // or a grey chip with no explanation reads as the app having lost
+          // their seat. A cup says the next round is still theirs, because it
+          // is — the seat they just reclaimed is what gets dealt into it.
+          const mine = res.game.players.find((p: any) => p.id === res.playerId);
+          if (mine && mine.status !== 'active' && res.game.phase !== 'ended') {
+            const cup = res.room.tournament;
+            showToast(
+              cup && !cup.finished
+                ? "You're out of this round — you'll play the next one"
+                : "You're out of this game",
+            );
+          }
+        } else {
+          setGame(null);
+          setScreen('lobby');
+        }
+      });
+    },
+    [showToast],
+  );
+
   const joinRoom = useCallback(
     (code: string, name: string) => {
+      // This browser already holds a seat here — another tab's, or one left
+      // behind. Taking a second one would overwrite its token, and the tab
+      // sitting in it would lose it on its next reconnect. Ask for that seat
+      // back instead, and only join afresh if it is gone.
+      const held = loadSession(code);
+      if (held) {
+        rejoinSeat(held, () => joinRoom(code, name));
+        return;
+      }
       socket.emit('room:join', { code, name }, (res: any) => {
         if (!res?.ok) {
           // The room is real but play is under way — watch it instead of
@@ -499,7 +574,7 @@ export default function App() {
         rememberRoomInUrl(res.code);
       });
     },
-    [spectate, showToast],
+    [spectate, showToast, rejoinSeat],
   );
 
   /**
@@ -540,67 +615,16 @@ export default function App() {
         followRoomLink();
         return;
       }
-      socket.emit('room:rejoin', { code: session.code, token: session.token }, (res: any) => {
-        if (!res?.ok) {
-          // Another tab holds the seat, and has answered the server to say so —
-          // which is why there is nothing to retry here. A seat still held by a
-          // connection nobody is behind is handed back rather than refused, so
-          // this is the case where somebody really is sitting in it.
-          //
-          // It is alive, not lost. The session in localStorage is that tab's
-          // key to reclaiming it on its next reconnect, so it must survive this
-          // tab — and this tab must not take a second seat in the same room
-          // either.
-          if (res?.alreadyConnected) {
-            setScreen((s) => (s === 'home' ? s : 'home'));
-            showToast(res.error ?? 'Already connected in another tab');
-            return;
-          }
-          clearSessionFor(session.code);
-          setScreen((s) => (s === 'home' ? s : 'home'));
-          // Say why. Being turned away — they gave this seat up, or the host
-          // took it off them, or the room has gone — is a rule, not a fault,
-          // and silently landing back on the home screen looks like the app
-          // lost your seat.
-          if (res?.error) showToast(res.error);
-          // Their seat is gone, but the link in the address bar still points
-          // at the room — so offer the next best thing and watch from there.
-          followRoomLink();
-          return;
-        }
-        // Reclaimed, so it is the seat this browser was most recently in.
-        saveSession(session);
-        setPlayerId(res.playerId);
-        setRoom(res.room);
-        setHostId(res.room.hostId);
-        setPauses(res.pauses ?? []);
-        setMoveEvent(null);
-        setSettledSeq(0);
-        setHeldUntil(Date.now() + (res.heldFor ?? 0));
-        setSpectating(false);
-        spectatingRef.current = false;
-        rememberRoomInUrl(res.code);
-        if (res.game) {
-          setGame(res.game);
-          setDealSeq((n) => n + 1);
-          setScreen('game');
-          // Back in their own chair, but the game went on without them: say so,
-          // or a grey chip with no explanation reads as the app having lost
-          // their seat. A cup says the next round is still theirs, because it
-          // is — the seat they just reclaimed is what gets dealt into it.
-          const mine = res.game.players.find((p: any) => p.id === res.playerId);
-          if (mine && mine.status !== 'active' && res.game.phase !== 'ended') {
-            const cup = res.room.tournament;
-            showToast(
-              cup && !cup.finished
-                ? "You're out of this round — you'll play the next one"
-                : "You're out of this game",
-            );
-          }
-        } else {
-          setGame(null);
-          setScreen('lobby');
-        }
+      rejoinSeat(session, (error) => {
+        setScreen((s) => (s === 'home' ? s : 'home'));
+        // Say why. Being turned away — they gave this seat up, or the host
+        // took it off them, or the room has gone — is a rule, not a fault,
+        // and silently landing back on the home screen looks like the app
+        // lost your seat.
+        if (error) showToast(error);
+        // Their seat is gone, but the link in the address bar still points
+        // at the room — so offer the next best thing and watch from there.
+        followRoomLink();
       });
     }
 
@@ -789,7 +813,7 @@ export default function App() {
       socket.off('room:closed', onRoomClosed);
       socket.off('room:aborted', onAborted);
     };
-  }, [followRoomLink, resetToHome, showToast]);
+  }, [followRoomLink, resetToHome, showToast, rejoinSeat]);
 
   const createRoom = (name: string) => {
     socket.emit('room:create', { name }, (res: any) => {
