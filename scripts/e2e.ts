@@ -1302,6 +1302,7 @@ async function teamRoomChecks() {
     !uneven.ok && uneven.error === 'Teams must be the same size',
     uneven.error ?? 'it started',
   );
+  await emitAck(dee, 'room:color', { color: 0 });
 
   // Off again: the earliest joiner keeps the shared colour, everyone else is
   // handed a free one.
