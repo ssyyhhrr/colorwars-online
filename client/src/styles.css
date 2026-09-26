@@ -49,20 +49,10 @@ textarea {
 
      Width is still a hard fit. Vertical scrolling is a nuisance; a grid you
      have to scroll sideways to see cannot be played at all. The last term is
-     this element's own content width: without it the value can exceed the
-     space available, and the board — a flex item — quietly shrinks to fit
-     while the row above, sized on the cross axis, does not.
-
-     The widths and heights here are not viewport or container units. WebKit
-     does not restyle an element whose size comes from such a unit carried
-     inside a custom property, so after an iPhone turned from landscape back to
-     portrait every reader of `--board` kept landscape's 620px. Instead App
-     measures the page and this element in JS and writes the results onto it as
-     plain px — `--view-w` and `--view-h` for the viewport, `--app-w` for this
-     element's content width — and a changed custom property on an ancestor
-     always restyles whatever inherits it. The fallbacks only cover the moment
-     before that first measurement, which is never painted. */
-  --board: min(620px, calc(var(--view-w, 100vw) * 0.94), var(--app-w, calc(100vw - 32px)));
+     this element's own padding: without it the value can exceed the space
+     available, and the board — a flex item — quietly shrinks to fit while the
+     row above, sized on the cross axis, does not. */
+  --board: min(620px, 94vw, calc(100vw - 32px));
   min-height: 100%;
   display: flex;
   flex-direction: column;
@@ -2701,11 +2691,7 @@ textarea {
    width-sized board would be twice the height of the screen. */
 @media (max-width: 480px) and (pointer: coarse) {
   .app {
-    --board: min(
-      calc(var(--view-w, 100vw) * 0.96),
-      calc(var(--view-h, 100vh) * 0.56),
-      var(--app-w, calc(100vw - 32px))
-    );
+    --board: min(96vw, 56vh, calc(100vw - 32px));
   }
 }
 

@@ -1,5 +1,5 @@
 import type React from 'react';
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import type {
   GameStarted,
   GameState,
@@ -270,39 +270,6 @@ export default function App() {
   // able to redraw itself. This is the level to come back to, never 0 — the
   // thumb sits at `silent ? 0 : volume`.
   const [volume, setVolumeState] = useState(getVolume);
-
-  /**
-   * The sizes `--board` is built from, measured here and handed to CSS as
-   * plain px on `.app`. WebKit does not restyle an element whose size comes
-   * from a viewport or container unit carried inside a custom property, so a
-   * board sized in `vw` or `cqw` stayed at landscape's 620px after an iPhone
-   * turned back to portrait. A changed custom property on `.app` does restyle
-   * everything that inherits it. Written with `setProperty` rather than through
-   * state, so a resize does not re-render the whole app, and React leaves the
-   * keys alone because it never set them itself. A layout effect, so the first
-   * values are in place before the first paint.
-   */
-  const appRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const el = appRef.current;
-    if (!el) return;
-    const root = document.documentElement;
-    const measure = () => {
-      const cs = getComputedStyle(el);
-      const appW =
-        el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
-      el.style.setProperty('--app-w', `${appW}px`);
-      el.style.setProperty('--view-w', `${root.clientWidth}px`);
-      el.style.setProperty('--view-h', `${root.clientHeight}px`);
-    };
-    measure();
-    // The page as well as `.app`: a change in height alone never resizes
-    // `.app`, which is at least as tall as the page anyway.
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    observer.observe(root);
-    return () => observer.disconnect();
-  }, []);
 
   const seqRef = useRef(0);
   // The socket handlers are attached once, so they read this instead of the
@@ -1011,7 +978,6 @@ export default function App() {
 
   return (
     <div
-      ref={appRef}
       className={`app${offline ? ' banner-shown' : ''}`}
       style={{ backgroundColor: pageBg, '--turn-fade': `${SQUARE_UP_MS}ms` } as React.CSSProperties}
     >
