@@ -231,6 +231,13 @@ export default function App() {
   const [pauses, setPauses] = useState<PauseInfo[]>([]);
   // Non-null only while the wheel showing who starts is on screen.
   const [reveal, setReveal] = useState<{ spin: number } | null>(null);
+  /**
+   * Bumped whenever a whole board arrives — dealt, or handed over whole by a
+   * rejoin or a spectate — so `Game` knows to re-freeze the cup standings its
+   * medals read from; see `frozen` there. The wheel alone is not enough: a
+   * client that missed the deal comes back with no wheel to show.
+   */
+  const [dealSeq, setDealSeq] = useState(0);
   // Watching without a seat: board visible, nothing clickable.
   const [spectating, setSpectating] = useState(false);
   // Room code from an invite link, waiting for the visitor to pick a name.
@@ -455,6 +462,7 @@ export default function App() {
         setRoom(res.room);
         setHostId(res.hostId);
         setGame(res.game);
+        setDealSeq((n) => n + 1);
         setPauses(res.pauses ?? []);
         setMoveEvent(null);
         setSettledSeq(0);
@@ -574,6 +582,7 @@ export default function App() {
         rememberRoomInUrl(res.code);
         if (res.game) {
           setGame(res.game);
+          setDealSeq((n) => n + 1);
           setScreen('game');
           // Back in their own chair, but the game went on without them: say so,
           // or a grey chip with no explanation reads as the app having lost
@@ -674,6 +683,7 @@ export default function App() {
 
     function onGameStarted(payload: GameStarted) {
       setGame(payload.game);
+      setDealSeq((n) => n + 1);
       setHostId(payload.hostId);
       setPauses(payload.pauses);
       setMoveEvent(null);
@@ -1137,6 +1147,7 @@ export default function App() {
             tournament={room.tournament}
             pauses={pauses}
             reveal={reveal}
+            dealSeq={dealSeq}
             onRevealDone={() => setReveal(null)}
             onSettled={setSettledSeq}
             onMove={makeMove}

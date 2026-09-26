@@ -250,6 +250,7 @@ export default function Game({
   tournament,
   pauses,
   reveal,
+  dealSeq,
   onRevealDone,
   onSettled,
   onMove,
@@ -278,6 +279,8 @@ export default function Game({
   pauses: PauseInfo[];
   /** Non-null while the wheel showing who starts is on screen. */
   reveal: { spin: number } | null;
+  /** Changes each time a whole board arrives; see `frozen`. */
+  dealSeq: number;
   onRevealDone: () => void;
   /** Straight through to the board, and back up to `App`; see `settledSeq`. */
   onSettled: (seq: number) => void;
@@ -400,7 +403,9 @@ export default function Game({
    * wearing the medals of the round before it, and keying on the decider flag
    * as well re-froze at scoring time — the very moment being guarded against.
    * A board being dealt is the one event that means "these are the standings
-   * this round is played from", and the draw for who opens is how it arrives.
+   * this round is played from". The draw for who opens is how it usually
+   * arrives; a client that missed the deal gets the board whole from a rejoin
+   * or a spectate instead, with no draw to show, and `dealSeq` covers that.
    */
   const [frozen, setFrozen] = useState<TournamentStanding[]>(() => tournament?.standings ?? []);
   useEffect(() => {
@@ -408,6 +413,10 @@ export default function Game({
     setFrozen(tournament?.standings ?? []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [revealing]);
+  useEffect(() => {
+    setFrozen(tournament?.standings ?? []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dealSeq]);
 
   /**
    * When the leaderboard's countdown was handed to us. `nextIn` is a duration
