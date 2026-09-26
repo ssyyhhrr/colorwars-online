@@ -1077,7 +1077,17 @@ export function registerHandlers(io: Server, socket: Socket): void {
     const game = room.game;
     if (!game) return;
     const seat = seatOf(game, playerId);
+    const onTurn = seat >= 0 && game.currentTurn === seat;
     if (seat >= 0) abandonPlayer(game, seat);
+    // Their turn went with them, to another team — and until somebody moves the
+    // board still reads as the one they left, so a rejoin would hand the seat
+    // back live with the turn it just skipped already spent. The same rule as a
+    // second drop reaching its turn in `dropAwayPlayers`: out for this game. A
+    // partner taking the turn skips nothing, so a team keeps it forgiving.
+    if (onTurn && game.phase !== 'ended' && teamOf(game, game.currentTurn) !== teamOf(game, seat)) {
+      const player = room.players.find((p) => p.id === playerId);
+      if (player) player.forfeited = true;
+    }
     // Dropping one player hands the turn to the next, who may be away as well.
     // Without this the turn can come to rest on somebody nobody can move for,
     // and the game stops dead with no way to restart it.
