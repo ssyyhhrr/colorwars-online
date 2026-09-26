@@ -880,7 +880,13 @@ export default function Board({
       className={`board${firing?.kind === 'quake' ? ' quaking' : ''}`}
       style={
         {
-          gridTemplateColumns: `repeat(${game.size}, 1fr)`,
+          // Not plain `1fr`, which has a hidden minimum: the square's own
+          // min-content width, which it takes from its height. Safari reuses the
+          // old height when the board narrows, so after an iPhone turned from
+          // landscape back to portrait the board was 398px wide but its columns
+          // stayed at landscape's 119px and ran off the page. Same fix as
+          // MiniBoard's.
+          gridTemplateColumns: `repeat(${game.size}, minmax(0, 1fr))`,
           '--size': game.size,
           '--dot-move': `${dotMoveMs}ms`,
         } as React.CSSProperties
