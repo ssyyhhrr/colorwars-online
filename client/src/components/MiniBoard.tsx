@@ -70,10 +70,14 @@ export default function MiniBoard({
   // With reduced motion we show the end state rather than looping.
   const grid = reduced ? frames[frames.length - 1] : frames[index];
 
+  // `minmax(0, 1fr)` rather than `1fr`, whose hidden `auto` floor is the
+  // cells' min-content width. A square cell takes that from its height, so
+  // Safari held the columns at the old size when a map preview went from five
+  // squares across to seven, and the grid ran out of its tile.
   return (
     <div
       className={`mini-board${className ? ` ${className}` : ''}`}
-      style={{ gridTemplateColumns: `repeat(${grid[0].length}, 1fr)` }}
+      style={{ gridTemplateColumns: `repeat(${grid[0].length}, minmax(0, 1fr))` }}
       role={decorative ? undefined : 'img'}
       aria-label={decorative ? undefined : label}
       aria-hidden={decorative || undefined}
