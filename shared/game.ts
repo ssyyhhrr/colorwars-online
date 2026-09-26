@@ -160,6 +160,10 @@ export function teamOf(state: GameState, seat: number): number {
  * How many openings every team places: the size of the biggest team. One in
  * free-for-all and with even teams; in a 2v1 the solo player places twice, so
  * neither side starts with more circles than the other.
+ *
+ * A room only ever starts even teams (see `game:start`). An uneven split still
+ * reaches here from a cup, when somebody leaves between rounds — and that one
+ * always fits, since it asks for no more openings than the board it came from.
  */
 export function maxTeamSize(state: GameState): number {
   return Math.max(1, ...state.teams.map((t) => t.members.length));

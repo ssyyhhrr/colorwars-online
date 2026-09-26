@@ -85,6 +85,8 @@ export default function Lobby({
   // What the table is about to play, as it is said out loud: 2v2, 2v1, 2v2v2.
   const teamSummary = teamSizes.join('v');
   const tooFewTeams = room.teamMode && byColor.size < 2;
+  // Only even splits start; the server says why, see `game:start`.
+  const unevenTeams = room.teamMode && !tooFewTeams && new Set(teamSizes).size > 1;
   // Openings actually going down, which is what the board is sized for: every
   // team places as many as the biggest team has members.
   const openings = room.teamMode
@@ -169,7 +171,11 @@ export default function Lobby({
            it, and the split said out loud at the top. */
         <div className="team-list">
           <p className="team-summary">
-            {byColor.size < 2 ? `${teamSummary} — pick at least two teams` : teamSummary}
+            {tooFewTeams
+              ? `${teamSummary} — pick at least two teams`
+              : unevenTeams
+                ? `${teamSummary} — teams must be the same size`
+                : teamSummary}
           </p>
           {[...byColor.entries()].map(([color, members]) => (
             <div key={color} className="team-group">
@@ -392,14 +398,16 @@ export default function Lobby({
       {isHost ? (
         <button
           className="btn primary"
-          disabled={room.players.length < 2 || tooFewTeams}
+          disabled={room.players.length < 2 || tooFewTeams || unevenTeams}
           onClick={onStart}
         >
           {room.players.length < 2
             ? 'Waiting for players…'
             : tooFewTeams
               ? 'Pick at least two teams'
-              : 'Start game'}
+              : unevenTeams
+                ? 'Teams must be the same size'
+                : 'Start game'}
         </button>
       ) : (
         <p className="waiting">Waiting for the host to start…</p>

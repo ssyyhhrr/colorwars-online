@@ -1520,11 +1520,21 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // host can start, and their hold is let go the moment they are back. So
     // everyone dealt in is present, and no turn can land on an empty chair.
     if (room.players.length < MIN_PLAYERS) return reply({ ok: false, error: 'Need at least 2 players' });
-    // A colour is a team, so one colour is one side with nobody to play. Two
-    // colours are enough, however unevenly split — the table decides what is
-    // fair — and every colour distinct is simply free-for-all.
-    if (room.teamMode && new Set(room.players.map((p) => p.color)).size < 2) {
-      return reply({ ok: false, error: 'Pick at least two teams' });
+    // A colour is a team, so one colour is one side with nobody to play. Every
+    // colour distinct is simply free-for-all.
+    if (room.teamMode) {
+      const sizes = new Map<number, number>();
+      for (const p of room.players) sizes.set(p.color, (sizes.get(p.color) ?? 0) + 1);
+      if (sizes.size < 2) return reply({ ok: false, error: 'Pick at least two teams' });
+      // Only even splits. Every team places as many openings as the biggest one
+      // has members, so an uneven split asks for more openings than there are
+      // players — a 4v1v1v1v1 wants twenty — and the largest board cannot space
+      // that many out: placement would hand the turn to a team with no legal
+      // square left and stop there. Even teams place exactly one opening per
+      // player, as free-for-all does, and that always fits.
+      if (new Set(sizes.values()).size > 1) {
+        return reply({ ok: false, error: 'Teams must be the same size' });
+      }
     }
     room.status = 'ingame';
     // A cup, if the host asked for one. Everybody in the room at the moment the

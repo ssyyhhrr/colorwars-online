@@ -1294,6 +1294,14 @@ async function teamRoomChecks() {
     !oneTeam.ok && oneTeam.error === 'Pick at least two teams',
     oneTeam.error ?? 'it started',
   );
+  // Three on Coral and Dee alone on Sky: a 3v1, which does not start.
+  await emitAck(dee, 'room:color', { color: 1 });
+  const uneven = await emitAck(host, 'game:start');
+  check(
+    'a start with uneven teams is refused',
+    !uneven.ok && uneven.error === 'Teams must be the same size',
+    uneven.error ?? 'it started',
+  );
 
   // Off again: the earliest joiner keeps the shared colour, everyone else is
   // handed a free one.
