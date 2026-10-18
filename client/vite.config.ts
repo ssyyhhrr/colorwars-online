@@ -1,7 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 
 const root = dirname(fileURLToPath(import.meta.url));
 
@@ -9,9 +10,32 @@ const root = dirname(fileURLToPath(import.meta.url));
 // may not be 3001 if something else already had it.
 const serverPort = Number(process.env.COLORWARS_SERVER_PORT) || 3001;
 
+/**
+ * Stamps every build with an id of its own: baked into the bundle as
+ * `__BUILD_ID__`, and written beside it as `build-id.txt` for the server to read
+ * and announce to everyone who connects. A tab whose bundle carries a different
+ * id is running a page from before the last deploy, and reloads — see
+ * `client/src/socket.ts`.
+ *
+ * Null under the dev server, which swaps code in as it changes and has no build
+ * to be out of date with.
+ */
+function buildId(): Plugin {
+  const id = randomUUID();
+  return {
+    name: 'colorwars-build-id',
+    config: (_, { command }) => ({
+      define: { __BUILD_ID__: JSON.stringify(command === 'build' ? id : null) },
+    }),
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'build-id.txt', source: id });
+    },
+  };
+}
+
 export default defineConfig({
   root,
-  plugins: [react()],
+  plugins: [react(), buildId()],
   server: {
     /**
      * Named as an address rather than left to `localhost`, which is a name and

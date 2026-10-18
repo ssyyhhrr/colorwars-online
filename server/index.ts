@@ -14,9 +14,24 @@ const app = express();
 const httpServer = createServer(app);
 const io = new Server(httpServer);
 
-io.on('connection', (socket) => registerHandlers(io, socket));
-
 const clientDist = path.resolve(dirname, '../client/dist');
+
+/**
+ * The id of the client build being served, or null when there is none to serve
+ * (the dev server hands out the page instead). Read once, for the same reason
+ * as index.html below.
+ */
+const buildIdPath = path.join(clientDist, 'build-id.txt');
+const buildId = fs.existsSync(buildIdPath) ? fs.readFileSync(buildIdPath, 'utf8').trim() : null;
+
+io.on('connection', (socket) => {
+  // First, so it is the first thing a tab hears — before any room state that an
+  // out-of-date page would draw wrongly. Every connection, reconnects included:
+  // a tab left asleep through a deploy only finds out when it reconnects.
+  if (buildId) socket.emit('server:build', buildId);
+  registerHandlers(io, socket);
+});
+
 if (fs.existsSync(clientDist)) {
   const indexPath = path.join(clientDist, 'index.html');
   // Read once. The page is only rebuilt by a build, and a build is followed by
