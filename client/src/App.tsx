@@ -200,6 +200,27 @@ export interface MoveEvent {
   game: GameState;
 }
 
+/**
+ * A `game:update` as it would have read `ms` later. Its countdowns are lengths
+ * of time from when it was sent, run down from when it arrives — see
+ * `PauseInfo.remaining` and `ClockState` — so one held back behind a cascade
+ * would otherwise start them all again from whenever it was let on screen.
+ */
+function aged(u: GameUpdate, ms: number): GameUpdate {
+  let game = u.game;
+  const clock = game.clock;
+  if (clock) {
+    // The running clock had not started until `startsIn` was up.
+    const spent = Math.max(0, ms - clock.startsIn);
+    const remaining = clock.remaining.map((left, t) =>
+      t === clock.running ? Math.max(0, left - spent) : left,
+    );
+    game = { ...game, clock: { ...clock, remaining, startsIn: Math.max(0, clock.startsIn - ms) } };
+  }
+  const pauses = u.pauses.map((p) => ({ ...p, remaining: Math.max(0, p.remaining - ms) }));
+  return { ...u, game, pauses };
+}
+
 type Screen = 'home' | 'lobby' | 'game';
 
 export default function App() {
@@ -272,6 +293,75 @@ export default function App() {
   const [volume, setVolumeState] = useState(getVolume);
 
   const seqRef = useRef(0);
+  /**
+   * The move the board is still playing out, by its `seq`, or 0 once it has
+   * finished. A ref rather than read off `moveEvent` and `settledSeq`, since the
+   * socket handler that needs it is attached once.
+   */
+  const showingRef = useRef(0);
+  /**
+   * Updates that arrived while a move was still crossing the board, oldest
+   * first, with when each one arrived.
+   *
+   * Somebody walking out, dropping or coming back mid-cascade used to reset the
+   * board to the server's grid on the spot — and when the walkout was what
+   * ended the game, the deciding chain vanished and the result went up in its
+   * place. So they wait for the board to finish, and go on in the order they
+   * came. Only the board waits: the toast and the sound saying who left are
+   * the table's news the moment it happens.
+   */
+  const heldBackRef = useRef<{ update: GameUpdate; at: number }[]>([]);
+
+  /** A whole board has arrived, or none: no move on it, and nothing waiting behind one. */
+  const clearMoves = useCallback(() => {
+    setMoveEvent(null);
+    setSettledSeq(0);
+    showingRef.current = 0;
+    heldBackRef.current = [];
+  }, []);
+
+  /** Put a `game:update` on screen, `waited` ms after it arrived. */
+  const applyUpdate = useCallback((u: GameUpdate, waited: number) => {
+    const { game, pauses } = waited > 0 ? aged(u, waited) : u;
+    setPauses(pauses);
+    setGame(game);
+    if (u.reason === 'move' && u.move) {
+      seqRef.current += 1;
+      showingRef.current = seqRef.current;
+      setMoveEvent({ seq: seqRef.current, move: u.move, game });
+    } else {
+      setMoveEvent(null);
+      setSettledSeq(0);
+      showingRef.current = 0;
+    }
+    // Somebody dropped and the game has stopped dead for them. Worth its own
+    // sound rather than the departure one: they have a minute to come back
+    // and usually do, so nobody has gone anywhere yet — but the board has
+    // just become untouchable for everyone, which is the sort of thing you
+    // want to be told about whether or not you were looking at it. Sent only
+    // on the drop that opens the grace period, so it cannot repeat. Here
+    // rather than on arrival, so it sounds with the pause card going up.
+    if (u.reason === 'pause') play('pause');
+  }, []);
+
+  /**
+   * The board has finished playing a move out. If it is the one on screen,
+   * whatever arrived behind it goes on now — up to the next move among them,
+   * which has the board to itself in turn.
+   */
+  const onSettled = useCallback(
+    (seq: number) => {
+      setSettledSeq(seq);
+      if (seq !== showingRef.current) return;
+      showingRef.current = 0;
+      while (showingRef.current === 0 && heldBackRef.current.length > 0) {
+        const { update, at } = heldBackRef.current.shift()!;
+        applyUpdate(update, Date.now() - at);
+      }
+    },
+    [applyUpdate],
+  );
+
   // The socket handlers are attached once, so they read this instead of the
   // `spectating` state they closed over.
   const spectatingRef = useRef(false);
@@ -394,15 +484,14 @@ export default function App() {
   const clearRoomState = useCallback(() => {
     setRoom(null);
     setGame(null);
-    setMoveEvent(null);
-    setSettledSeq(0);
+    clearMoves();
     setHeldUntil(0);
     setReveal(null);
     setPauses([]);
     setPlayerId('');
     setSpectating(false);
     spectatingRef.current = false;
-  }, []);
+  }, [clearMoves]);
 
   const resetToHome = useCallback(
     (msg?: string) => {
@@ -431,8 +520,7 @@ export default function App() {
         setGame(res.game);
         setDealSeq((n) => n + 1);
         setPauses(res.pauses ?? []);
-        setMoveEvent(null);
-        setSettledSeq(0);
+        clearMoves();
         setHeldUntil(Date.now() + (res.heldFor ?? 0));
         setReveal(null);
         setSpectating(true);
@@ -443,7 +531,7 @@ export default function App() {
         if (note) showToast(note);
       });
     },
-    [resetToHome, showToast],
+    [resetToHome, showToast, clearMoves],
   );
 
   /**
@@ -479,8 +567,7 @@ export default function App() {
         setRoom(res.room);
         setHostId(res.room.hostId);
         setPauses(res.pauses ?? []);
-        setMoveEvent(null);
-        setSettledSeq(0);
+        clearMoves();
         setHeldUntil(Date.now() + (res.heldFor ?? 0));
         setSpectating(false);
         spectatingRef.current = false;
@@ -509,7 +596,7 @@ export default function App() {
         }
       });
     },
-    [showToast],
+    [showToast, clearMoves],
   );
 
   const joinRoom = useCallback(
@@ -616,8 +703,7 @@ export default function App() {
           setHostId(res.room.hostId);
           setSpectating(false);
           setGame(null);
-          setMoveEvent(null);
-          setSettledSeq(0);
+          clearMoves();
           setHeldUntil(0);
           setPauses([]);
           setReveal(null);
@@ -663,8 +749,7 @@ export default function App() {
       setHostId(view.hostId);
       if (view.status === 'lobby') {
         setGame(null);
-        setMoveEvent(null);
-        setSettledSeq(0);
+        clearMoves();
         setHeldUntil(0);
         setPauses([]);
         setReveal(null);
@@ -677,8 +762,7 @@ export default function App() {
       setDealSeq((n) => n + 1);
       setHostId(payload.hostId);
       setPauses(payload.pauses);
-      setMoveEvent(null);
-      setSettledSeq(0);
+      clearMoves();
       // Set rather than extended: a board dealt now owns its own wheel, and
       // whatever the round before it was still holding died with it.
       setHeldUntil(Date.now() + (payload.heldFor ?? 0));
@@ -690,25 +774,21 @@ export default function App() {
     }
 
     function onGameUpdate(u: GameUpdate) {
+      // Not the board's, so never held back: the room update right behind this
+      // one says the same, and a stale copy let out later would undo it.
       setHostId(u.hostId);
-      setPauses(u.pauses);
-      setGame(u.game);
-      if (u.reason === 'move' && u.move) {
-        seqRef.current += 1;
-        setMoveEvent({ seq: seqRef.current, move: u.move, game: u.game });
+      // Behind a move still crossing the board, so it is seen out rather than
+      // cut short; see `heldBackRef`. A move only waits if something already
+      // is, so the order stays the server's — and the server refuses a move
+      // onto a busy board anyway.
+      if (heldBackRef.current.length > 0 || (showingRef.current !== 0 && u.reason !== 'move')) {
+        heldBackRef.current.push({ update: u, at: Date.now() });
       } else {
-        setMoveEvent(null);
-        setSettledSeq(0);
+        applyUpdate(u, 0);
       }
-      // Somebody dropped and the game has stopped dead for them. Worth its own
-      // sound rather than the departure one: they have a minute to come back
-      // and usually do, so nobody has gone anywhere yet — but the board has
-      // just become untouchable for everyone, which is the sort of thing you
-      // want to be told about whether or not you were looking at it. Sent only
-      // on the drop that opens the grace period, so it cannot repeat.
-      if (u.reason === 'pause') play('pause');
-      // Checked outside the branch: a player can be dropped by the same update
-      // that carries a move, when the turn lands on someone already away.
+      // Said on arrival whether or not the board has caught up: a player can be
+      // dropped by the same update that carries a move, when the turn lands on
+      // someone already away, or walk out halfway through somebody's cascade.
       if (u.abandonedPlayer != null && u.abandonedPlayer >= 0) {
         // Same grey circles either way, but not the same story — being timed
         // out is something that happened to them, not something they did.
@@ -780,7 +860,7 @@ export default function App() {
       socket.off('room:closed', onRoomClosed);
       socket.off('room:aborted', onAborted);
     };
-  }, [followRoomLink, resetToHome, showToast, rejoinSeat]);
+  }, [followRoomLink, resetToHome, showToast, rejoinSeat, clearMoves, applyUpdate]);
 
   const createRoom = (name: string) => {
     socket.emit('room:create', { name }, (res: any) => {
@@ -1139,7 +1219,7 @@ export default function App() {
             reveal={reveal}
             dealSeq={dealSeq}
             onRevealDone={() => setReveal(null)}
-            onSettled={setSettledSeq}
+            onSettled={onSettled}
             onMove={makeMove}
             onKick={kickPlayer}
             onPlayAgain={playAgain}

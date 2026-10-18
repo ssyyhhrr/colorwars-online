@@ -317,10 +317,12 @@ export default function Game({
    * of "nothing out here may run ahead of it" — the counts, the greying, the
    * medals, the chip highlight and the banner all hang off it.
    *
-   * The `moveEvent` term matters as much as the sequence one: any update that
-   * is not a move clears `moveEvent` and cuts a cascade short, and everything
-   * has to snap to the server's truth at that moment rather than sit waiting on
-   * a settle that will never arrive.
+   * The `moveEvent` term matters as much as the sequence one: a whole board
+   * arriving — a rejoin, a fresh deal — clears `moveEvent` and cuts a cascade
+   * short, and everything has to snap to the server's truth at that moment
+   * rather than sit waiting on a settle that will never arrive. Anything less
+   * than a whole board waits for the cascade instead; see `heldBackRef` in
+   * `App`.
    */
   const held = moveEvent && settledSeq < moveEvent.seq ? moveEvent : null;
   const holding = held !== null;

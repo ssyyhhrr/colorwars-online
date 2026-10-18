@@ -274,13 +274,14 @@ export default function Board({
    * When the move on screen stops owning the board — the same instant as the
    * server's `clockHeldUntil`, since both are `moveShowMs` from the same tap.
    *
-   * Kept because the board can be reset out from under a cascade: any
-   * `game:update` that is not a move clears `moveEvent`, and one arrives
-   * whenever somebody walks out, drops, flags or comes back. The reset has to
-   * take the server's grid at once, but it must not also declare the board free
-   * — the server is still refusing moves over the rest of this window, so
-   * anything let through early is rejected, and a premove spent that way is a
-   * turn that never gets played.
+   * Kept because the board can be reset out from under a cascade: a whole
+   * board arriving clears `moveEvent`, as a rejoin after the connection blinks
+   * does. Somebody walking out, dropping or coming back does not — `App` holds
+   * those until the move has been seen out. The reset has to take the server's
+   * grid at once, but it must not also declare the board free — the server is
+   * still refusing moves over the rest of this window, so anything let through
+   * early is rejected, and a premove spent that way is a turn that never gets
+   * played.
    *
    * Worked out from the move for as long as there is a move to work it out
    * from, and taken from `heldUntil` whenever a whole board arrives instead —
