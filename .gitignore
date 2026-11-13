@@ -1,7 +1,11 @@
 node_modules/
+# Build output (the bundled client).
 client/dist/
 *.log
 .DS_Store
+.idea/
+# Local environment overrides; never commit secrets.
+.env
 
 # What `npm run e2e:browser` leaves behind — traces, and the screenshots the
 # callout spec takes. Evidence from a run rather than part of the suite.

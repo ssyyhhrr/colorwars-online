@@ -1,8 +1,16 @@
 {
   "name": "colorwars-online",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
+  "description": "A bright chain-reaction board game for 2–8 players in the browser: fill your circles, set off chain reactions and take over the board.",
+  "license": "MIT",
+  "author": "Rhys Bishop <mail@rhysbi.shop>",
+  "homepage": "https://colorwars.online/",
+  "repository": "github:ssyyhhrr/colorwars-online",
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "tsx scripts/dev.ts",
     "dev:server": "tsx watch server/index.ts",
@@ -11,7 +19,10 @@
     "start": "tsx server/index.ts",
     "typecheck": "tsc --noEmit",
     "e2e": "tsx scripts/e2e.ts",
-    "e2e:browser": "playwright test"
+    "e2e:browser": "playwright test",
+    "test:server": "tsx scripts/test-server.ts",
+    "test": "npm run typecheck && npm run build && npm run test:server && npm run e2e:browser",
+    "screenshot": "tsx scripts/screenshot.ts"
   },
   "dependencies": {
     "express": "^4.21.2",

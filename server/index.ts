@@ -24,6 +24,13 @@ const clientDist = path.resolve(dirname, '../client/dist');
 const buildIdPath = path.join(clientDist, 'build-id.txt');
 const buildId = fs.existsSync(buildIdPath) ? fs.readFileSync(buildIdPath, 'utf8').trim() : null;
 
+// For the Docker HEALTHCHECK and anything else that only wants to know the
+// server is up. Ahead of the page routes, which answer every path.
+app.get('/healthz', (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.type('text').send('ok');
+});
+
 io.on('connection', (socket) => {
   // First, so it is the first thing a tab hears — before any room state that an
   // out-of-date page would draw wrongly. Every connection, reconnects included:

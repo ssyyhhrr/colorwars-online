@@ -1,6 +1,15 @@
+# Only what the build stage needs; keep the build context small and free of
+# local state (test output, editor files) and secrets.
 node_modules
 client/dist
 .git
+.github
+.idea
+.DS_Store
+.env
+tests
+test-results
+playwright-report
 *.md
 Dockerfile
 .dockerignore

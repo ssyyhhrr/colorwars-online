@@ -1,3 +1,10 @@
+# The deployment behind https://colorwars.online: built from this checkout and
+# reached only through the reverse proxy on the shared opt_mynet network.
+#
+#   docker compose up -d --build
+#
+# To run the published image on its own instead, see the README's
+# Self-hosting section.
 name: colorwars-online
 
 services:
