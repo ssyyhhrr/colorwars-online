@@ -3,7 +3,7 @@
 #
 #   docker compose up -d --build
 #
-# To run the published image on its own instead, see the README's
+# To run the image on its own instead, see the README's
 # Self-hosting section.
 name: colorwars-online
 

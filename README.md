@@ -3,7 +3,6 @@
 [![Forks][forks-shield]][forks-url]
 [![Stargazers][stars-shield]][stars-url]
 [![Issues][issues-shield]][issues-url]
-[![Docker Pulls][docker-shield]][docker-url]
 [![MIT License][license-shield]][license-url]
 
 <!-- PROJECT LOGO -->
@@ -81,22 +80,11 @@ Visit [https://colorwars.online/](https://colorwars.online/), pick a name and cr
 
 ## 🐳 Self-hosting
 
-Color Wars Online runs as a single Docker container with no database: rooms live in memory. A Docker image is published to [Docker Hub](https://hub.docker.com/r/syhr/colorwars-online) (`latest`, plus one tag per commit to `main`).
+Color Wars Online runs as a single Docker container with no database: rooms live in memory. Build the image from a checkout of this repository:
 
 ```sh
-docker run -d --name colorwars-online -p 3001:3001 --restart unless-stopped syhr/colorwars-online
-```
-
-Or with Docker Compose:
-
-```yaml
-services:
-  colorwars-online:
-    image: syhr/colorwars-online
-    container_name: colorwars-online
-    ports:
-      - "3001:3001"
-    restart: unless-stopped
+docker build -t colorwars-online .
+docker run -d --name colorwars-online -p 3001:3001 --restart unless-stopped colorwars-online
 ```
 
 - **Put a reverse proxy in front** for HTTPS, at the root of the site. It must pass WebSocket upgrades through on `/socket.io/`.
@@ -175,5 +163,3 @@ Project Link: [https://github.com/ssyyhhrr/colorwars-online](https://github.com/
 [issues-url]: https://github.com/ssyyhhrr/colorwars-online/issues
 [license-shield]: https://img.shields.io/github/license/ssyyhhrr/colorwars-online.svg?style=for-the-badge
 [license-url]: https://github.com/ssyyhhrr/colorwars-online/blob/main/LICENSE
-[docker-shield]: https://img.shields.io/docker/pulls/syhr/colorwars-online.svg?style=for-the-badge
-[docker-url]: https://hub.docker.com/r/syhr/colorwars-online
