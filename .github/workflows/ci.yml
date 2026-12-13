@@ -1,6 +1,5 @@
 # Every push: typecheck, build, the server suite and the browser tests in Chromium; then the
-# Docker image is built and smoke-tested, so a change that breaks the deployment's build is
-# caught here rather than on the server.
+# Docker image is built, smoke-tested, and published to Docker Hub from main.
 name: CI
 
 on:
@@ -32,13 +31,19 @@ jobs:
           retention-days: 7
 
   docker:
+    # Builds the production image on every push, smoke-tests it, and publishes it to Docker Hub
+    # from main when the DOCKERHUB_USERNAME / DOCKERHUB_TOKEN repository secrets are set.
     needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_TOKEN != '' && secrets.DOCKERHUB_USERNAME != '' }}
+      PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@v5
+      - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
-      - name: Build the image for this runner
+      - name: Build the image for the smoke test
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -46,7 +51,7 @@ jobs:
           tags: colorwars-online:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: Smoke-test the image
+      - name: Smoke-test the container
         run: |
           docker run -d --name colorwars-online -p 3001:3001 colorwars-online:ci
           for i in $(seq 1 30); do
@@ -57,3 +62,22 @@ jobs:
           curl -fsS http://127.0.0.1:3001/ | grep -q '<title>Color Wars</title>'
           curl -fsS 'http://127.0.0.1:3001/socket.io/?EIO=4&transport=polling' | head -c 200
           docker logs colorwars-online
+      - name: Explain why nothing was published
+        if: env.PUBLISH == 'true' && env.HAS_DOCKERHUB != 'true'
+        run: echo "::notice::DOCKERHUB_USERNAME/DOCKERHUB_TOKEN secrets are not set, so the image was built and tested but not pushed."
+      - uses: docker/login-action@v3
+        if: env.PUBLISH == 'true' && env.HAS_DOCKERHUB == 'true'
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Publish syhr/colorwars-online
+        if: env.PUBLISH == 'true' && env.HAS_DOCKERHUB == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          cache-from: type=gha
+          tags: |
+            syhr/colorwars-online:latest
+            syhr/colorwars-online:${{ github.sha }}
