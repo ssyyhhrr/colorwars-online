@@ -1,7 +1,7 @@
-import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test, type Browser, type Page } from "@playwright/test";
 
 /**
  * Two real browsers, one real room, and a recorded line of play that is known to
@@ -37,7 +37,7 @@ interface Fixture {
   };
 }
 
-const fixture: Fixture = JSON.parse(readFileSync(join(here, 'elimination-line.json'), 'utf8'));
+const fixture: Fixture = JSON.parse(readFileSync(join(here, "elimination-line.json"), "utf8"));
 
 /** Two players, so a 5x5 board — see `gridSizeFor`. */
 const SIZE = 5;
@@ -59,8 +59,8 @@ interface Seat {
 async function openHome(browser: Browser, name: string): Promise<Seat> {
   const context = await browser.newContext();
   const page = await context.newPage();
-  await page.goto('/');
-  await page.getByPlaceholder('e.g. Hayden').fill(name);
+  await page.goto("/");
+  await page.getByPlaceholder("e.g. Hayden").fill(name);
   return { page, name, index: -1 };
 }
 
@@ -76,14 +76,14 @@ async function openHome(browser: Browser, name: string): Promise<Seat> {
 async function watchChips(page: Page): Promise<void> {
   await page.evaluate(() => {
     const w = window as unknown as { __chips?: unknown[]; __chipObs?: MutationObserver };
-    const chips = document.querySelector('.chips');
-    if (!chips) throw new Error('no chips row on screen');
+    const chips = document.querySelector(".chips");
+    if (!chips) throw new Error("no chips row on screen");
     const snap = () => ({
-      counts: Array.from(chips.querySelectorAll('.chip-count')).map((el) =>
-        Number((el.textContent ?? '').trim()),
+      counts: Array.from(chips.querySelectorAll(".chip-count")).map((el) =>
+        Number((el.textContent ?? "").trim()),
       ),
       out: Array.from(chips.children).flatMap((chip, i) =>
-        chip.classList.contains('eliminated') ? [i] : [],
+        chip.classList.contains("eliminated") ? [i] : [],
       ),
     });
     const seen: ReturnType<typeof snap>[] = [snap()];
@@ -99,7 +99,7 @@ async function watchChips(page: Page): Promise<void> {
       subtree: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ['class'],
+      attributeFilter: ["class"],
     });
     w.__chipObs = obs;
   });
@@ -117,7 +117,7 @@ async function seenChips(page: Page): Promise<Snapshot[]> {
  * also covers the opening draw, which the board is not playable through.
  */
 async function playMove(seat: Seat, r: number, c: number): Promise<void> {
-  const cell = seat.page.locator('.board .cell').nth(r * SIZE + c);
+  const cell = seat.page.locator(".board .cell").nth(r * SIZE + c);
   await expect(cell).toHaveClass(/clickable/, { timeout: 30_000 });
   await cell.click();
 }
@@ -127,33 +127,33 @@ function tidy(states: Snapshot[]): Snapshot[] {
   return states.filter((s, i) => i === 0 || JSON.stringify(s) !== JSON.stringify(states[i - 1]));
 }
 
-test('the chips step with the waves and grey on the one that empties a seat', async ({
+test("the chips step with the waves and grey on the one that empties a seat", async ({
   browser,
 }, testInfo) => {
   // A 13-move replay at a few hundred milliseconds a move, plus the draw.
   test.setTimeout(240_000);
 
-  const host = await openHome(browser, 'Hosty');
-  const guest = await openHome(browser, 'Guesty');
+  const host = await openHome(browser, "Hosty");
+  const guest = await openHome(browser, "Guesty");
 
-  await host.page.getByRole('button', { name: 'Create a room' }).click();
-  const code = ((await host.page.locator('.room-code').innerText()).match(/[A-Z0-9]{4}/) ?? [])[0];
-  expect(code, 'the lobby should show a four-character room code').toBeTruthy();
+  await host.page.getByRole("button", { name: "Create a room" }).click();
+  const code = ((await host.page.locator(".room-code").innerText()).match(/[A-Z0-9]{4}/) ?? [])[0];
+  expect(code, "the lobby should show a four-character room code").toBeTruthy();
 
-  await guest.page.locator('.code-input').fill(code!);
-  await guest.page.getByRole('button', { name: 'Join', exact: true }).click();
-  await expect(guest.page.locator('.player-list li')).toHaveCount(2);
+  await guest.page.locator(".code-input").fill(code!);
+  await guest.page.getByRole("button", { name: "Join", exact: true }).click();
+  await expect(guest.page.locator(".player-list li")).toHaveCount(2);
 
   // Untimed: the time control is left at its default, so a long replay cannot
   // flag somebody in the middle of it.
-  await host.page.getByRole('button', { name: 'Start game' }).click();
+  await host.page.getByRole("button", { name: "Start game" }).click();
 
   // Seats are shuffled when the room starts, so neither browser may assume it
   // holds seat 0. The chips render in seat order, so the name's position in the
   // row is the seat.
   for (const seat of [host, guest]) {
-    await expect(seat.page.locator('.chips .chip')).toHaveCount(2);
-    const names = await seat.page.locator('.chips .chip-name').allInnerTexts();
+    await expect(seat.page.locator(".chips .chip")).toHaveCount(2);
+    const names = await seat.page.locator(".chips .chip-name").allInnerTexts();
     seat.index = names.findIndex((n) => n.trim() === seat.name);
     expect(seat.index, `${seat.name} should hold a seat`).toBeGreaterThanOrEqual(0);
   }
@@ -191,14 +191,14 @@ test('the chips step with the waves and grey on the one that empties a seat', as
   }
   // Taken while the board is showing the knockout it has just finished: the
   // losing chip greyed and struck through, its count at zero.
-  await host.page.screenshot({ path: testInfo.outputPath('knockout.png'), fullPage: true });
-  for (const page of pages) await expect(page.locator('.overlay-card')).toBeVisible();
+  await host.page.screenshot({ path: testInfo.outputPath("knockout.png"), fullPage: true });
+  for (const page of pages) await expect(page.locator(".overlay-card")).toBeVisible();
 
   for (const page of pages) {
     const trail = tidy(await seenChips(page));
     // Nobody is out before the deciding move: a knockout ends a two-player game,
     // so anything greyed here would be greyed too early by definition.
-    expect(trail[0].out, 'the row should start with nobody shown out').toEqual([]);
+    expect(trail[0].out, "the row should start with nobody shown out").toEqual([]);
 
     // What the board should have shown: the row as it stood, then one state per
     // wave, with the grey arriving on the wave that empties the seat.
@@ -214,9 +214,7 @@ test('the chips step with the waves and grey on the one that empties a seat', as
     // Said again on its own, because it is the whole point: the grey did not
     // land at the head of the cascade.
     const greyedAt = trail.findIndex((s) => s.out.includes(decider.outSeat));
-    expect(greyedAt, 'the losing chip should not grey on the frame the move arrives').toBeGreaterThan(
-      1,
-    );
+    expect(greyedAt, "the losing chip should not grey on the frame the move arrives").toBeGreaterThan(1);
   }
 
   await host.page.context().close();

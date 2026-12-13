@@ -104,8 +104,8 @@ services:
 - **Restarting the container ends every game in progress**, since rooms are not saved. Open tabs reload themselves onto the new build.
 - **Settings** are environment variables:
 
-| Variable | Default | Meaning                                                                               |
-| -------- | ------- | ------------------------------------------------------------------------------------- |
+| Variable | Default | Meaning                                                                                |
+| -------- | ------- | -------------------------------------------------------------------------------------- |
 | `PORT`   | `3001`  | Listening port. If unset outside Docker, the server tries the next port when it's busy |
 
 [`compose.yaml`](compose.yaml) is the deployment for colorwars.online: the container joins an existing Docker network shared with the reverse proxy and publishes no ports on the host.

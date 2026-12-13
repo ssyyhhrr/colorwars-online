@@ -1,8 +1,8 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { GREY, colorFor } from '../../../shared/colors';
-import { cellCounts, seatOf, teamOf } from '../../../shared/game';
-import { placesInRound } from '../../../shared/tournament';
-import { POWER_UPS, type PowerUpKind } from '../../../shared/powerups';
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { GREY, colorFor } from "../../../shared/colors";
+import { cellCounts, seatOf, teamOf } from "../../../shared/game";
+import { placesInRound } from "../../../shared/tournament";
+import { POWER_UPS, type PowerUpKind } from "../../../shared/powerups";
 import type {
   Callout,
   CalloutKind,
@@ -12,11 +12,11 @@ import type {
   PauseInfo,
   TournamentStanding,
   TournamentView,
-} from '../../../shared/types';
-import type { MoveEvent } from '../App';
-import { RESULT_BEAT_MS, play } from '../sound';
-import Board, { type BoardView } from './Board';
-import StartReveal from './StartReveal';
+} from "../../../shared/types";
+import type { MoveEvent } from "../App";
+import { RESULT_BEAT_MS, play } from "../sound";
+import Board, { type BoardView } from "./Board";
+import StartReveal from "./StartReveal";
 
 /**
  * The reconnect grace, which is the room waiting rather than a player's own
@@ -42,7 +42,7 @@ function Countdown({ remaining, since }: { remaining: number; since?: number }) 
   }, [remaining, since]);
 
   const secs = Math.ceil(left / 1000);
-  return <span className={`timer${secs <= 10 ? ' low' : ''}`}>{secs}s</span>;
+  return <span className={`timer${secs <= 10 ? " low" : ""}`}>{secs}s</span>;
 }
 
 /**
@@ -56,7 +56,7 @@ const LOW_CLOCK_MS = 10_000;
 function formatClock(ms: number): string {
   if (ms < LOW_CLOCK_MS) return (Math.floor(ms / 100) / 10).toFixed(1);
   const secs = Math.ceil(ms / 1000);
-  return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+  return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
 }
 
 /**
@@ -130,11 +130,11 @@ function ClockReadout({
     // — is not costing anybody anything. Zero has its own sound.
     if (!live || ms <= 0 || warned.current) return;
     warned.current = true;
-    play('hurry');
+    play("hurry");
   }, [mine, live, ms]);
 
   return (
-    <span className={`chip-clock${live ? ' running' : ''}${ms <= LOW_CLOCK_MS ? ' low' : ''}`}>
+    <span className={`chip-clock${live ? " running" : ""}${ms <= LOW_CLOCK_MS ? " low" : ""}`}>
       {formatClock(ms)}
     </span>
   );
@@ -174,7 +174,7 @@ function ChipCount({ value }: { value: number }) {
     return () => clearTimeout(t);
   }, [value]);
 
-  return <span className={`chip-count${ticked ? ' ticked' : ''}`}>{value}</span>;
+  return <span className={`chip-count${ticked ? " ticked" : ""}`}>{value}</span>;
 }
 
 /** How long a callout is on screen, matching `callout-rise` in the stylesheet. */
@@ -185,15 +185,12 @@ const CALLOUT_MS = 1100;
  * player actually reads is assembled here, as the turn banner below is.
  */
 const CALLOUT_TEXT: Record<CalloutKind, string> = {
-  bang: 'BANG!',
-  'not-enough': 'Not enough!',
-  'let-back-in': 'Let back in!',
+  bang: "BANG!",
+  "not-enough": "Not enough!",
+  "let-back-in": "Let back in!",
   // Chaos mode's six, sourced from the table itself so a power-up's name lives
   // in one place — the same strings the how-to-play legend is headed with.
-  ...(Object.fromEntries(POWER_UPS.map((p) => [p.kind, p.callout])) as Record<
-    PowerUpKind,
-    string
-  >),
+  ...(Object.fromEntries(POWER_UPS.map((p) => [p.kind, p.callout])) as Record<PowerUpKind, string>),
 };
 
 interface LiveCallout extends Callout {
@@ -202,10 +199,10 @@ interface LiveCallout extends Callout {
 }
 
 /** The podium, 1st to 3rd. Indexed by place minus one. */
-const MEDALS = ['🥇', '🥈', '🥉'];
+const MEDALS = ["🥇", "🥈", "🥉"];
 
 /** The same three, for a screen reader — an emoji alone reads as its own name. */
-const PLACE_NAMES = ['1st place', '2nd place', '3rd place'];
+const PLACE_NAMES = ["1st place", "2nd place", "3rd place"];
 
 /**
  * A cup's standings, as they go on the leaderboard between rounds and on the
@@ -221,14 +218,14 @@ function Leaderboard({ standings }: { standings: TournamentStanding[] }) {
   return (
     <ol className="leaderboard">
       {standings.map((s) => (
-        <li key={s.playerIds.join()} className={`lb-row${s.gone ? ' gone' : ''}`}>
-          <span className="lb-place">{s.gone ? '—' : s.place}</span>
+        <li key={s.playerIds.join()} className={`lb-row${s.gone ? " gone" : ""}`}>
+          <span className="lb-place">{s.gone ? "—" : s.place}</span>
           <span className="lb-medal" aria-hidden="true">
-            {!s.gone && s.place >= 1 && s.place <= 3 ? MEDALS[s.place - 1] : ''}
+            {!s.gone && s.place >= 1 && s.place <= 3 ? MEDALS[s.place - 1] : ""}
           </span>
           <span className="swatch" style={{ backgroundColor: colorFor(s.color).main }} />
           {/* One row per side: a team's members together. */}
-          <span className="player-name">{s.names.join(' & ')}</span>
+          <span className="player-name">{s.names.join(" & ")}</span>
           {s.gone && <span className="away-note">left</span>}
           {/* What this round added, beside the total it added to. */}
           {s.gained !== null && <span className="lb-gain">+{s.gained}</span>}
@@ -300,18 +297,18 @@ export default function Game({
    */
   const sideName = (t: number): string => {
     const team = game.teams[t];
-    if (!team) return '';
-    return game.teamMode ? colorFor(team.color).name : (game.players[team.members[0]]?.name ?? '');
+    if (!team) return "";
+    return game.teamMode ? colorFor(team.color).name : (game.players[team.members[0]]?.name ?? "");
   };
   /** The members of a side, for naming a team after its colour: "Ann & Cat". */
   const memberNames = (t: number): string =>
-    (game.teams[t]?.members ?? []).map((m) => game.players[m]?.name).join(' & ');
+    (game.teams[t]?.members ?? []).map((m) => game.players[m]?.name).join(" & ");
   /** "Coral wins — Ann & Cat" in teams, "Ann wins!" otherwise. */
   const sideDid = (t: number, did: string): string =>
     game.teamMode ? `${sideName(t)} ${did} — ${memberNames(t)}` : `${sideName(t)} ${did}!`;
   const isHost = playerId === hostId;
   const paused = pauses.length > 0;
-  const ended = game.phase === 'ended';
+  const ended = game.phase === "ended";
   /**
    * The move on screen has not finished crossing the board. The one definition
    * of "nothing out here may run ahead of it" — the counts, the greying, the
@@ -457,11 +454,12 @@ export default function Game({
   const shownKnockouts = holding
     ? game.knockouts.filter((group) => group.every((s) => view?.out.includes(s) ?? false))
     : game.knockouts;
-  const settled = tournament && tournament.round === 1 && !tournament.decider
-    ? // `placesInRound` reads nothing but the seat count, the knockouts and the
-      // phase, so this stands in for the state the board is showing.
-      placesInRound({ ...game, knockouts: shownKnockouts, phase: shownEnded ? 'ended' : 'playing' })
-    : null;
+  const settled =
+    tournament && tournament.round === 1 && !tournament.decider
+      ? // `placesInRound` reads nothing but the seat count, the knockouts and the
+        // phase, so this stands in for the state the board is showing.
+        placesInRound({ ...game, knockouts: shownKnockouts, phase: shownEnded ? "ended" : "playing" })
+      : null;
 
   /** Which medal this team wears, as a place, or null for no medal at all. */
   function medalFor(t: number): number | null {
@@ -491,7 +489,7 @@ export default function Game({
    */
   useEffect(() => {
     if (!showResult || myIndex < 0) return;
-    const t = setTimeout(() => play(game.winner === myTeam ? 'win' : 'lose'), RESULT_BEAT_MS);
+    const t = setTimeout(() => play(game.winner === myTeam ? "win" : "lose"), RESULT_BEAT_MS);
     return () => clearTimeout(t);
   }, [showResult, myIndex, myTeam, game.winner]);
   const offline = new Set(roomPlayers.filter((p) => !p.connected).map((p) => p.id));
@@ -500,7 +498,7 @@ export default function Game({
   const counts = view?.counts ?? cellCounts(game);
   const current = game.players[shownTurn];
   /** The colour of the side on turn, named in team mode so the banner says whose circles are in play. */
-  const currentSide = current ? colorFor(current.color).name : '';
+  const currentSide = current ? colorFor(current.color).name : "";
   const turnOf = (name: string | undefined) =>
     game.teamMode ? `${name}'s turn (${currentSide})` : `${name}'s turn`;
   // The draw is still running, so the board is not anyone's to touch yet.
@@ -510,31 +508,30 @@ export default function Game({
   // safer: `Board` already refused every tap over that window through
   // `settling`, and it calls `settle(false)` and `onSettled` from the same
   // timer, so the board coming free and the turn arriving are one commit.
-  const myTurn =
-    !shownEnded && !paused && !revealing && shownTurn === myIndex && me?.status === 'active';
+  const myTurn = !shownEnded && !paused && !revealing && shownTurn === myIndex && me?.status === "active";
 
   let banner: string;
   if (showResult) {
-    banner = game.winner != null ? sideDid(game.winner, 'wins') : 'Nobody wins…';
+    banner = game.winner != null ? sideDid(game.winner, "wins") : "Nobody wins…";
   } else if (ended) {
     // Already decided, but naming the winner now would give away what the
     // board is still in the middle of showing.
-    banner = 'Chain reaction…';
+    banner = "Chain reaction…";
   } else if (paused) {
-    banner = 'Game paused';
+    banner = "Game paused";
   } else if (revealing) {
     // Naming the starter here would give away the draw before it lands.
-    banner = 'Drawing who starts…';
+    banner = "Drawing who starts…";
   } else if (premoveSet) {
     // Ahead of the placement wording below, since a square lined up to open on
     // is exactly the case that wording would otherwise swallow. Whose turn it
     // is matters as much as ever — the chips and the page colour are still
     // saying it — so the banner keeps saying it too, and adds what is new.
-    banner = `${myTurn ? 'Your turn' : turnOf(current?.name)} — premove set, tap it again to cancel`;
-  } else if (game.phase === 'placement') {
+    banner = `${myTurn ? "Your turn" : turnOf(current?.name)} — premove set, tap it again to cancel`;
+  } else if (game.phase === "placement") {
     banner = myTurn
       ? // The instruction only while it can be followed; see the note below.
-        `Your turn${holding ? '' : ' — place your starting circle on any empty square'}`
+        `Your turn${holding ? "" : " — place your starting circle on any empty square"}`
       : game.teamMode
         ? `${current?.name} (${currentSide}) is placing a starting circle…`
         : `${current?.name} is placing their starting circle…`;
@@ -545,7 +542,7 @@ export default function Game({
     // one. Saying whose turn it is stays right through all of that; telling them
     // to tap does not, since the board is refusing taps for exactly as long.
     banner = `Your turn${
-      holding ? '' : game.teamMode ? ` — tap any ${currentSide} circle` : ' — tap one of your circles'
+      holding ? "" : game.teamMode ? ` — tap any ${currentSide} circle` : " — tap one of your circles"
     }`;
   } else {
     banner = turnOf(current?.name);
@@ -564,26 +561,22 @@ export default function Game({
           // until then the chip is the only sign they are gone. A team only
           // once nobody on it is here.
           const away = members.every(({ p }) => offline.has(p.id));
-          const color = team.status === 'abandoned' || away ? GREY : colorFor(team.color);
+          const color = team.status === "abandoned" || away ? GREY : colorFor(team.color);
           // Held back to the wave that empties their last circle, unlike the
           // greying above: a walkout is not something the board was ever going
           // to show, but a knockout is the whole point of the chain crossing it.
-          const out = holding ? (view?.out.includes(t) ?? false) : team.status === 'eliminated';
+          const out = holding ? (view?.out.includes(t) ?? false) : team.status === "eliminated";
           const onTurn =
-            !shownEnded &&
-            !paused &&
-            !revealing &&
-            teamOf(game, shownTurn) === t &&
-            team.status === 'active';
+            !shownEnded && !paused && !revealing && teamOf(game, shownTurn) === t && team.status === "active";
           const classes = [
-            'chip',
-            onTurn ? 'current' : '',
-            out ? 'eliminated' : '',
-            team.status === 'abandoned' ? 'abandoned' : '',
-            away && team.status !== 'abandoned' ? 'away' : '',
+            "chip",
+            onTurn ? "current" : "",
+            out ? "eliminated" : "",
+            team.status === "abandoned" ? "abandoned" : "",
+            away && team.status !== "abandoned" ? "away" : "",
           ]
             .filter(Boolean)
-            .join(' ');
+            .join(" ");
           const solo = members.length === 1 ? members[0].p : null;
           return (
             <div
@@ -601,7 +594,7 @@ export default function Game({
                       {k > 0 && <span className="chip-sep"> · </span>}
                       {onTurn && seat === shownTurn ? (
                         <strong>{p.name}</strong>
-                      ) : p.status !== 'active' ? (
+                      ) : p.status !== "active" ? (
                         <s>{p.name}</s>
                       ) : (
                         <span>{p.name}</span>
@@ -645,12 +638,7 @@ export default function Game({
                   )}
               <ChipCount value={counts[t] ?? 0} />
               {game.clock && (
-                <ClockReadout
-                  clock={game.clock}
-                  seat={t}
-                  mine={t === myTeam}
-                  revealing={revealing}
-                />
+                <ClockReadout clock={game.clock} seat={t} mine={t === myTeam} revealing={revealing} />
               )}
               {/* Last, so it paints over the chip's own contents rather than
                   under them. Absolutely positioned, so it takes no room in the
@@ -662,7 +650,7 @@ export default function Game({
                   <span
                     key={co.id}
                     className="callout"
-                    style={{ '--callout': color.main } as React.CSSProperties}
+                    style={{ "--callout": color.main } as React.CSSProperties}
                     aria-hidden="true"
                   >
                     {CALLOUT_TEXT[co.kind]}
@@ -673,7 +661,7 @@ export default function Game({
         })}
       </div>
 
-      <div className={`turn-banner${myTurn ? ' mine' : ''}`}>
+      <div className={`turn-banner${myTurn ? " mine" : ""}`}>
         <span className="banner-pill">{banner}</span>
       </div>
 
@@ -692,12 +680,7 @@ export default function Game({
         />
 
         {reveal && !ended && (
-          <StartReveal
-            game={game}
-            myIndex={myIndex}
-            spin={reveal.spin}
-            onDone={onRevealDone}
-          />
+          <StartReveal game={game} myIndex={myIndex} spin={reveal.spin} onDone={onRevealDone} />
         )}
 
         {paused && !ended && (
@@ -736,16 +719,14 @@ export default function Game({
                   behind this card: once one has been played the cup is over and
                   the final card is what is up. */}
               <h3>
-                {tournament.decider
-                  ? 'Decider next'
-                  : `Round ${tournament.round} / ${tournament.rounds}`}
+                {tournament.decider ? "Decider next" : `Round ${tournament.round} / ${tournament.rounds}`}
               </h3>
               <p className="win-total">
                 {game.winner != null
                   ? game.teamMode
                     ? `${sideName(game.winner)} takes the round — ${memberNames(game.winner)}`
                     : `${sideName(game.winner)} takes the round`
-                  : 'Nobody wins…'}
+                  : "Nobody wins…"}
               </p>
               <Leaderboard standings={tournament.standings} />
               {/* Level at the top with the last round played: sudden death for
@@ -755,7 +736,7 @@ export default function Game({
               )}
               {tournament.nextIn !== null && (
                 <p className="next-round">
-                  <span>{tournament.decider ? 'Decider in' : 'Next round in'}</span>
+                  <span>{tournament.decider ? "Decider in" : "Next round in"}</span>
                   <Countdown remaining={tournament.nextIn} since={nextInAt} />
                 </p>
               )}
@@ -788,20 +769,20 @@ export default function Game({
                 if (!champions.length) return <h3>Tournament over</h3>;
                 const mine = tournament.championIds.includes(playerId);
                 const teamCup = champions.some((c) => c.names.length > 1);
-                if (mine) return <h3>{teamCup ? 'Your team wins' : 'You win'} the tournament! 🎉</h3>;
+                if (mine) return <h3>{teamCup ? "Your team wins" : "You win"} the tournament! 🎉</h3>;
                 if (teamCup && champions.length === 1) {
                   return (
                     <h3>
-                      {colorFor(champions[0].color).name} wins the tournament —{' '}
-                      {champions[0].names.join(' & ')}
+                      {colorFor(champions[0].color).name} wins the tournament —{" "}
+                      {champions[0].names.join(" & ")}
                     </h3>
                   );
                 }
                 return (
                   <h3>
                     {`${champions
-                      .map((c) => (teamCup ? colorFor(c.color).name : c.names.join(' & ')))
-                      .join(' & ')} ${champions.length > 1 ? 'share' : 'wins'} the tournament!`}
+                      .map((c) => (teamCup ? colorFor(c.color).name : c.names.join(" & ")))
+                      .join(" & ")} ${champions.length > 1 ? "share" : "wins"} the tournament!`}
                   </h3>
                 );
               })()}
@@ -810,12 +791,10 @@ export default function Game({
                 (() => {
                   // The live figure, not the snapshot: one trophy for the whole
                   // cup, and this is the one place it is meant to be seen.
-                  const total = roomPlayers.find(
-                    (p) => p.id === tournament.championIds[0],
-                  )?.wins;
+                  const total = roomPlayers.find((p) => p.id === tournament.championIds[0])?.wins;
                   return total ? (
                     <p className="win-total">
-                      🏆 {total} {total === 1 ? 'win' : 'wins'} in this room
+                      🏆 {total} {total === 1 ? "win" : "wins"} in this room
                     </p>
                   ) : null;
                 })()}
@@ -840,9 +819,9 @@ export default function Game({
                 <h3>
                   {game.winner === myTeam
                     ? game.teamMode
-                      ? 'Your team wins! 🎉'
-                      : 'You win! 🎉'
-                    : sideDid(game.winner, 'wins')}
+                      ? "Your team wins! 🎉"
+                      : "You win! 🎉"
+                    : sideDid(game.winner, "wins")}
                 </h3>
               ) : (
                 <h3>Game over</h3>
@@ -861,7 +840,7 @@ export default function Game({
                   )?.wins;
                   return total ? (
                     <p className="win-total">
-                      🏆 {total} {total === 1 ? 'win' : 'wins'} in this room
+                      🏆 {total} {total === 1 ? "win" : "wins"} in this room
                     </p>
                   ) : null;
                 })()}

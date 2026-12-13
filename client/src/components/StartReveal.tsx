@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
-import { colorFor } from '../../../shared/colors';
-import { teamOf } from '../../../shared/game';
-import { REVEAL_SPIN_MS, REVEAL_TOTAL_MS } from '../../../shared/timing';
-import type { GameState } from '../../../shared/types';
+import { useEffect, useRef, useState } from "react";
+import { colorFor } from "../../../shared/colors";
+import { teamOf } from "../../../shared/game";
+import { REVEAL_SPIN_MS, REVEAL_TOTAL_MS } from "../../../shared/timing";
+import type { GameState } from "../../../shared/types";
 
 const R = 100;
 /** Full turns before it starts slowing, so the landing isn't obvious early. */
@@ -38,8 +38,7 @@ function nameFit(players: number): { font: number; chars: number } {
   return { font, chars: Math.max(6, Math.min(12, Math.floor(arc / (font * 0.58)))) };
 }
 
-const shorten = (name: string, max: number) =>
-  name.length > max ? `${name.slice(0, max - 1)}…` : name;
+const shorten = (name: string, max: number) => (name.length > max ? `${name.slice(0, max - 1)}…` : name);
 
 /**
  * The draw for who goes first: a wheel of the players, spun and landed on the
@@ -93,9 +92,7 @@ export default function StartReveal({
   const [spin, setSpin] = useState(0);
   const [settled, setSettled] = useState(false);
   const [reduced] = useState(
-    () =>
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
   );
 
   // Anywhere across the winning slice, edges included — stopping dead on the
@@ -148,17 +145,17 @@ export default function StartReveal({
   return (
     <div className="overlay clear page reveal-overlay">
       <div className="overlay-card reveal-card">
-        <p className="reveal-label">{settled ? 'Goes first' : 'Spinning…'}</p>
+        <p className="reveal-label">{settled ? "Goes first" : "Spinning…"}</p>
 
         <div className="wheel-wrap">
           <svg className="wheel" viewBox="-110 -110 220 220" role="img" aria-label="Wheel of players">
             <g
-              className={`wheel-spin${reduced ? ' instant' : ''}`}
-              style={{ transform: `rotate(${spin}deg)`, ['--spin-ms' as string]: `${REVEAL_SPIN_MS}ms` }}
+              className={`wheel-spin${reduced ? " instant" : ""}`}
+              style={{ transform: `rotate(${spin}deg)`, ["--spin-ms" as string]: `${REVEAL_SPIN_MS}ms` }}
             >
               {game.teams.map((team, i) => {
-                const names = team.members.map((m) => game.players[m]?.name ?? '');
-                const label = game.teamMode ? names.join(' & ') : names[0];
+                const names = team.members.map((m) => game.players[m]?.name ?? "");
+                const label = game.teamMode ? names.join(" & ") : names[0];
                 const from = i * seg;
                 const mid = from + seg / 2;
                 const [tx, ty] = point(mid, NAME_R);
@@ -193,16 +190,16 @@ export default function StartReveal({
           </svg>
         </div>
 
-        <h3 className={`reveal-name${settled ? ' settled' : ''}`}>
+        <h3 className={`reveal-name${settled ? " settled" : ""}`}>
           {settled
             ? game.teamMode
               ? myIndex >= 0 && teamOf(game, myIndex) === winner
-                ? 'Your team goes first!'
+                ? "Your team goes first!"
                 : colorFor(game.teams[winner]?.color ?? 0).name
               : winner === myIndex
-                ? 'You go first!'
+                ? "You go first!"
                 : game.players[game.teams[winner]?.members[0] ?? winner]?.name
-            : ' '}
+            : " "}
         </h3>
       </div>
     </div>

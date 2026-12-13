@@ -1,7 +1,7 @@
-import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test, type Browser, type Page } from "@playwright/test";
 
 /**
  * Two real browsers, one real room, and a recorded line of play that is known to
@@ -31,7 +31,7 @@ interface Fixture {
   };
 }
 
-const fixture: Fixture = JSON.parse(readFileSync(join(here, 'walkout-line.json'), 'utf8'));
+const fixture: Fixture = JSON.parse(readFileSync(join(here, "walkout-line.json"), "utf8"));
 
 /** Two players, so a 5x5 board — see `gridSizeFor`. */
 const SIZE = 5;
@@ -56,8 +56,8 @@ interface Seat {
 async function openHome(browser: Browser, name: string): Promise<Seat> {
   const context = await browser.newContext();
   const page = await context.newPage();
-  await page.goto('/');
-  await page.getByPlaceholder('e.g. Hayden').fill(name);
+  await page.goto("/");
+  await page.getByPlaceholder("e.g. Hayden").fill(name);
   return { page, name, index: -1 };
 }
 
@@ -71,11 +71,11 @@ async function watchScreen(page: Page): Promise<void> {
   await page.evaluate(() => {
     const w = window as unknown as { __seen?: unknown[] };
     const snap = () => ({
-      counts: Array.from(document.querySelectorAll('.chips .chip-count')).map((el) =>
-        Number((el.textContent ?? '').trim()),
+      counts: Array.from(document.querySelectorAll(".chips .chip-count")).map((el) =>
+        Number((el.textContent ?? "").trim()),
       ),
-      ended: document.querySelector('.overlay-card') !== null,
-      told: (document.querySelector('.toast')?.textContent ?? '').includes('left the game'),
+      ended: document.querySelector(".overlay-card") !== null,
+      told: (document.querySelector(".toast")?.textContent ?? "").includes("left the game"),
     });
     const seen: ReturnType<typeof snap>[] = [snap()];
     w.__seen = seen;
@@ -87,7 +87,7 @@ async function watchScreen(page: Page): Promise<void> {
       subtree: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ['class'],
+      attributeFilter: ["class"],
     });
   });
 }
@@ -98,33 +98,31 @@ async function seen(page: Page): Promise<Snapshot[]> {
 
 /** Play one move, once the board says it may be played; see `elimination.spec.ts`. */
 async function playMove(seat: Seat, r: number, c: number): Promise<void> {
-  const cell = seat.page.locator('.board .cell').nth(r * SIZE + c);
+  const cell = seat.page.locator(".board .cell").nth(r * SIZE + c);
   await expect(cell).toHaveClass(/clickable/, { timeout: 30_000 });
   await cell.click();
 }
 
-test('walking out mid-cascade waits for the board before the result goes up', async ({
-  browser,
-}) => {
+test("walking out mid-cascade waits for the board before the result goes up", async ({ browser }) => {
   test.setTimeout(240_000);
 
-  const host = await openHome(browser, 'Hosty');
-  const guest = await openHome(browser, 'Guesty');
+  const host = await openHome(browser, "Hosty");
+  const guest = await openHome(browser, "Guesty");
 
-  await host.page.getByRole('button', { name: 'Create a room' }).click();
-  const code = ((await host.page.locator('.room-code').innerText()).match(/[A-Z0-9]{4}/) ?? [])[0];
-  expect(code, 'the lobby should show a four-character room code').toBeTruthy();
+  await host.page.getByRole("button", { name: "Create a room" }).click();
+  const code = ((await host.page.locator(".room-code").innerText()).match(/[A-Z0-9]{4}/) ?? [])[0];
+  expect(code, "the lobby should show a four-character room code").toBeTruthy();
 
-  await guest.page.locator('.code-input').fill(code!);
-  await guest.page.getByRole('button', { name: 'Join', exact: true }).click();
-  await expect(guest.page.locator('.player-list li')).toHaveCount(2);
+  await guest.page.locator(".code-input").fill(code!);
+  await guest.page.getByRole("button", { name: "Join", exact: true }).click();
+  await expect(guest.page.locator(".player-list li")).toHaveCount(2);
 
   // Untimed, so a long replay cannot flag somebody in the middle of it.
-  await host.page.getByRole('button', { name: 'Start game' }).click();
+  await host.page.getByRole("button", { name: "Start game" }).click();
 
   for (const seat of [host, guest]) {
-    await expect(seat.page.locator('.chips .chip')).toHaveCount(2);
-    const names = await seat.page.locator('.chips .chip-name').allInnerTexts();
+    await expect(seat.page.locator(".chips .chip")).toHaveCount(2);
+    const names = await seat.page.locator(".chips .chip-name").allInnerTexts();
     seat.index = names.findIndex((n) => n.trim() === seat.name);
     expect(seat.index, `${seat.name} should hold a seat`).toBeGreaterThanOrEqual(0);
   }
@@ -155,9 +153,9 @@ test('walking out mid-cascade waits for the board before the result goes up', as
     cascade.counts[0],
     { timeout: 30_000 },
   );
-  await leaver.page.locator('.top-leave').click();
+  await leaver.page.locator(".top-leave").click();
 
-  await expect(stayer.page.locator('.overlay-card')).toBeVisible({ timeout: 30_000 });
+  await expect(stayer.page.locator(".overlay-card")).toBeVisible({ timeout: 30_000 });
   const trail = await seen(stayer.page);
 
   // Every wave, in order, before the result: the walkout cut none of them.
@@ -169,13 +167,13 @@ test('walking out mid-cascade waits for the board before the result goes up', as
   const lastWave = JSON.stringify(cascade.counts[cascade.counts.length - 1]);
   const landed = trail.findIndex((s) => JSON.stringify(s.counts) === lastWave);
   const ended = trail.findIndex((s) => s.ended);
-  expect(ended, 'the result should go up after the last wave lands').toBeGreaterThan(landed);
+  expect(ended, "the result should go up after the last wave lands").toBeGreaterThan(landed);
 
   // The walkout itself was said while the chain was still crossing the board.
   const told = trail.findIndex((s) => s.told);
-  expect(told, 'the toast should say who left').toBeGreaterThanOrEqual(0);
-  expect(told, 'the toast should not wait for the board').toBeLessThan(landed);
-  await expect(stayer.page.locator('.toast')).toContainText(`${leaver.name} left the game`);
+  expect(told, "the toast should say who left").toBeGreaterThanOrEqual(0);
+  expect(told, "the toast should not wait for the board").toBeLessThan(landed);
+  await expect(stayer.page.locator(".toast")).toContainText(`${leaver.name} left the game`);
 
   await host.page.context().close();
   await guest.page.context().close();

@@ -1,4 +1,4 @@
-import type { Server } from 'node:http';
+import type { Server } from "node:http";
 
 export const DEFAULT_PORT = 3001;
 export const MAX_PORT_ATTEMPTS = 20;
@@ -7,16 +7,16 @@ export const MAX_PORT_ATTEMPTS = 20;
 function tryListen(server: Server, port: number): Promise<boolean> {
   return new Promise((resolve, reject) => {
     const onError = (err: NodeJS.ErrnoException) => {
-      server.removeListener('listening', onListening);
-      if (err.code === 'EADDRINUSE' || err.code === 'EACCES') resolve(false);
+      server.removeListener("listening", onListening);
+      if (err.code === "EADDRINUSE" || err.code === "EACCES") resolve(false);
       else reject(err);
     };
     const onListening = () => {
-      server.removeListener('error', onError);
+      server.removeListener("error", onError);
       resolve(true);
     };
-    server.once('error', onError);
-    server.once('listening', onListening);
+    server.once("error", onError);
+    server.once("listening", onListening);
     server.listen(port);
   });
 }

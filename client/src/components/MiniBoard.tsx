@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
-import { colorFor } from '../../../shared/colors';
-import { dotPositions, dotStyle } from '../dots';
+import { useEffect, useState } from "react";
+import { colorFor } from "../../../shared/colors";
+import { dotPositions, dotStyle } from "../dots";
 
 export interface MiniCell {
   /**
@@ -33,9 +33,7 @@ export const lined = (color: number, dots: number): MiniCell => ({
 });
 
 function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
+  return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 export default function MiniBoard({
@@ -76,9 +74,9 @@ export default function MiniBoard({
   // squares across to seven, and the grid ran out of its tile.
   return (
     <div
-      className={`mini-board${className ? ` ${className}` : ''}`}
+      className={`mini-board${className ? ` ${className}` : ""}`}
       style={{ gridTemplateColumns: `repeat(${grid[0].length}, minmax(0, 1fr))` }}
-      role={decorative ? undefined : 'img'}
+      role={decorative ? undefined : "img"}
       aria-label={decorative ? undefined : label}
       aria-hidden={decorative || undefined}
     >
@@ -86,7 +84,7 @@ export default function MiniBoard({
         row.map((c, i) => (
           // A hole still takes up its slot in the grid — leaving it out would
           // shift every row below it — but has no tile and nothing inside.
-          <div key={`${r}-${i}`} className={`mini-cell${c.void ? ' void' : ''}`}>
+          <div key={`${r}-${i}`} className={`mini-cell${c.void ? " void" : ""}`}>
             {c.color !== null && c.dots > 0 && (
               <span className="mini-circle" style={{ backgroundColor: colorFor(c.color).main }}>
                 {dotPositions(c.dots).map((dot, d, all) => (
@@ -104,7 +102,7 @@ export default function MiniBoard({
             {c.premove && c.color !== null && (
               <span
                 className="mini-premove"
-                style={{ '--pre': colorFor(c.color).main } as React.CSSProperties}
+                style={{ "--pre": colorFor(c.color).main } as React.CSSProperties}
               />
             )}
           </div>

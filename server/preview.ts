@@ -46,15 +46,15 @@ export interface RoomFacts {
  * the two verbs it is does not move: a game under way stays under way.
  */
 export function roomLineFor(room: RoomFacts): string {
-  const verb = room.started ? 'Watch' : 'Join';
+  const verb = room.started ? "Watch" : "Join";
   return `${verb} room ${room.code}, hosted by ${room.hostName}`;
 }
 
 const ESCAPES: Record<string, string> = {
-  '&': '&amp;',
-  '<': '&lt;',
-  '>': '&gt;',
-  '"': '&quot;',
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
 };
 
 /**

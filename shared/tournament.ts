@@ -1,10 +1,10 @@
-import type { GameState } from './types';
+import type { GameState } from "./types";
 
 /** What the host may choose from, beside "Single game". */
 export const TOURNAMENT_ROUNDS = [3, 5, 7] as const;
 
 /** How a single game reads wherever the setting has to be named. */
-export const SINGLE_GAME_LABEL = 'Single game';
+export const SINGLE_GAME_LABEL = "Single game";
 
 /**
  * Points by finishing place, 1-based and top-heavy. Anything past the end of the
@@ -29,7 +29,7 @@ export function tournamentLabel(rounds: number | null): string {
 }
 
 export function isRoundCount(v: unknown): v is number {
-  return typeof v === 'number' && (TOURNAMENT_ROUNDS as readonly number[]).includes(v);
+  return typeof v === "number" && (TOURNAMENT_ROUNDS as readonly number[]).includes(v);
 }
 
 /**
@@ -57,7 +57,7 @@ export function placesInRound(state: GameState): number[] {
   // Whoever never went out. Only settled once the round is over — before that
   // their place is still being played for. `remaining` can be more than one when
   // several seats survive an ending nobody won.
-  if (state.phase === 'ended') {
+  if (state.phase === "ended") {
     for (let i = 0; i < places.length; i++) if (places[i] === 0) places[i] = 1;
   }
   return places;

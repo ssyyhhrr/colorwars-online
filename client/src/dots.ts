@@ -115,10 +115,10 @@ export function dotStyle(dot: DotSpec, total: number, fromCentre = false): Recor
   const splitting = total === 2 || fromCentre;
   return {
     transform,
-    '--enter-from': splitting
+    "--enter-from": splitting
       ? `${drop(dot.offsetY ?? 0)} rotate(${dot.angle}deg) translateY(0%)`
       : transform,
-    '--enter-scale': splitting ? '1' : '0',
-    '--enter-opacity': splitting ? '1' : '0',
+    "--enter-scale": splitting ? "1" : "0",
+    "--enter-opacity": splitting ? "1" : "0",
   };
 }

@@ -38,52 +38,44 @@ export interface MapShape {
  * because `mask` indexes the table directly and a short row reads as nothing.
  */
 const HEART: Record<number, string[]> = {
-  7: [
-    '.##.##.',
-    '#######',
-    '#######',
-    '#######',
-    '.#####.',
-    '..###..',
-    '...#...',
-  ],
+  7: [".##.##.", "#######", "#######", "#######", ".#####.", "..###..", "...#..."],
   9: [
-    '.##...##.',
-    '####.####',
-    '#########',
-    '#########',
-    '#########',
-    '.#######.',
-    '..#####..',
-    '...###...',
-    '....#....',
+    ".##...##.",
+    "####.####",
+    "#########",
+    "#########",
+    "#########",
+    ".#######.",
+    "..#####..",
+    "...###...",
+    "....#....",
   ],
   11: [
-    '.###...###.',
-    '#####.#####',
-    '###########',
-    '###########',
-    '###########',
-    '###########',
-    '.#########.',
-    '..#######..',
-    '...#####...',
-    '....###....',
-    '.....#.....',
+    ".###...###.",
+    "#####.#####",
+    "###########",
+    "###########",
+    "###########",
+    "###########",
+    ".#########.",
+    "..#######..",
+    "...#####...",
+    "....###....",
+    ".....#.....",
   ],
 };
 
 export const MAP_SHAPES: MapShape[] = [
   {
-    id: 'square',
-    label: 'Square',
+    id: "square",
+    label: "Square",
     minSize: 5,
     // What every room played before there was a choice, and still the default.
     mask: () => true,
   },
   {
-    id: 'diamond',
-    label: 'Diamond',
+    id: "diamond",
+    label: "Diamond",
     minSize: 7,
     mask: (size, r, c) => {
       const m = (size - 1) / 2;
@@ -91,8 +83,8 @@ export const MAP_SHAPES: MapShape[] = [
     },
   },
   {
-    id: 'circle',
-    label: 'Circle',
+    id: "circle",
+    label: "Circle",
     minSize: 5,
     // The 0.4 is a tuning constant, not a derivation: it is what makes the
     // silhouette read round rather than octagonal from five wide to eleven.
@@ -104,8 +96,8 @@ export const MAP_SHAPES: MapShape[] = [
     },
   },
   {
-    id: 'cross',
-    label: 'Cross',
+    id: "cross",
+    label: "Cross",
     minSize: 7,
     // Three-wide arms up to nine, five-wide at eleven. Narrow arms on the big
     // board leave eight players too little room to open in — see the
@@ -117,8 +109,8 @@ export const MAP_SHAPES: MapShape[] = [
     },
   },
   {
-    id: 'donut',
-    label: 'Donut',
+    id: "donut",
+    label: "Donut",
     minSize: 7,
     // A ring two squares wide at every size, rather than a square with a hole
     // in it that grows narrower as the board grows. Every square is on an edge,
@@ -130,22 +122,22 @@ export const MAP_SHAPES: MapShape[] = [
     },
   },
   {
-    id: 'heart',
-    label: 'Heart',
+    id: "heart",
+    label: "Heart",
     minSize: 7,
     mask: (size, r, c) => {
       const rows = HEART[size];
       if (!rows) throw new Error(`No heart drawn for a ${size}-wide board`);
-      return rows[r][c] === '#';
+      return rows[r][c] === "#";
     },
   },
 ];
 
-export const DEFAULT_SHAPE_ID = 'square';
+export const DEFAULT_SHAPE_ID = "square";
 
 /** The shape with this id, or null. */
 export function mapShapeById(id: unknown): MapShape | null {
-  if (typeof id !== 'string') return null;
+  if (typeof id !== "string") return null;
   return MAP_SHAPES.find((s) => s.id === id) ?? null;
 }
 

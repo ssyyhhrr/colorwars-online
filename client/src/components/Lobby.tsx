@@ -1,12 +1,12 @@
-import { PLAYER_COLORS, colorFor } from '../../../shared/colors';
-import { gridSizeFor } from '../../../shared/game';
-import { MAP_SHAPES, mapShapeLabel, playableMask } from '../../../shared/mapShapes';
-import { TIME_CONTROLS, timeControlLabel } from '../../../shared/timeControls';
-import { TOURNAMENT_ROUNDS, tournamentLabel } from '../../../shared/tournament';
-import type { LobbyPlayer, RoomView } from '../../../shared/types';
-import { roomLink } from '../App';
-import { copyText } from '../clipboard';
-import MiniBoard, { type MiniFrame } from './MiniBoard';
+import { PLAYER_COLORS, colorFor } from "../../../shared/colors";
+import { gridSizeFor } from "../../../shared/game";
+import { MAP_SHAPES, mapShapeLabel, playableMask } from "../../../shared/mapShapes";
+import { TIME_CONTROLS, timeControlLabel } from "../../../shared/timeControls";
+import { TOURNAMENT_ROUNDS, tournamentLabel } from "../../../shared/tournament";
+import type { LobbyPlayer, RoomView } from "../../../shared/types";
+import { roomLink } from "../App";
+import { copyText } from "../clipboard";
+import MiniBoard, { type MiniFrame } from "./MiniBoard";
 
 /**
  * The masks, drawn as bare boards, cached per shape and width at module scope.
@@ -31,9 +31,7 @@ function previewFrames(shapeId: string, size: number): MiniFrame[] {
   if (cached) return cached;
   const built: MiniFrame[] = [
     playableMask(shapeId, size).map((row) =>
-      row.map((playable) =>
-        playable ? { color: null, dots: 0 } : { color: null, dots: 0, void: true },
-      ),
+      row.map((playable) => (playable ? { color: null, dots: 0 } : { color: null, dots: 0, void: true })),
     ),
   ];
   previews.set(key, built);
@@ -71,9 +69,7 @@ export default function Lobby({
   const me = room.players.find((p) => p.id === playerId);
   // Who holds each colour, yourself left out — so your own stays pickable and
   // reads as the one you have rather than as one that is spoken for.
-  const heldBy = new Map(
-    room.players.filter((p) => p.id !== playerId).map((p) => [p.color, p.name]),
-  );
+  const heldBy = new Map(room.players.filter((p) => p.id !== playerId).map((p) => [p.color, p.name]));
   /**
    * Everybody on each colour, yourself included, in join order — and the
    * colours in the order somebody first picked them. In team mode a colour is a
@@ -83,30 +79,28 @@ export default function Lobby({
   for (const p of room.players) byColor.set(p.color, [...(byColor.get(p.color) ?? []), p]);
   const teamSizes = [...byColor.values()].map((g) => g.length).sort((a, b) => b - a);
   // What the table is about to play, as it is said out loud: 2v2, 2v1, 2v2v2.
-  const teamSummary = teamSizes.join('v');
+  const teamSummary = teamSizes.join("v");
   const tooFewTeams = room.teamMode && byColor.size < 2;
   // Only even splits start; the server says why, see `game:start`.
   const unevenTeams = room.teamMode && !tooFewTeams && new Set(teamSizes).size > 1;
   // Openings actually going down, which is what the board is sized for: every
   // team places as many as the biggest team has members.
-  const openings = room.teamMode
-    ? byColor.size * Math.max(1, ...teamSizes)
-    : room.players.length;
+  const openings = room.teamMode ? byColor.size * Math.max(1, ...teamSizes) : room.players.length;
 
   const copyCode = async () => {
-    if (await copyText(room.code)) onToast('Room code copied!');
+    if (await copyText(room.code)) onToast("Room code copied!");
     else onToast(`Room code: ${room.code}`);
   };
 
   const copyLink = async () => {
     const link = roomLink(room.code);
-    if (await copyText(link)) onToast('Invite link copied!');
+    if (await copyText(link)) onToast("Invite link copied!");
     // No clipboard access at all — at least show the link so it can be copied by hand.
     else onToast(link);
   };
 
   const playerRow = (p: LobbyPlayer) => (
-    <li key={p.id} className={`player-row${p.connected ? '' : ' away'}`}>
+    <li key={p.id} className={`player-row${p.connected ? "" : " away"}`}>
       <span className="swatch" style={{ backgroundColor: colorFor(p.color).main }} />
       <span className="player-name">
         {p.name}
@@ -125,11 +119,7 @@ export default function Lobby({
           trophy beside it is already saying that. Left of the trophy —
           the run is the louder fact, and it reads first. */}
       {p.streak >= 2 && (
-        <span
-          className="streak"
-          role="img"
-          aria-label={`${p.streak} wins in a row`}
-        >
+        <span className="streak" role="img" aria-label={`${p.streak} wins in a row`}>
           🔥 {p.streak}
         </span>
       )}
@@ -137,7 +127,7 @@ export default function Lobby({
         <span
           className="wins"
           role="img"
-          aria-label={`${p.wins} ${p.wins === 1 ? 'win' : 'wins'} in this room`}
+          aria-label={`${p.wins} ${p.wins === 1 ? "win" : "wins"} in this room`}
         >
           🏆 {p.wins}
         </span>
@@ -161,9 +151,7 @@ export default function Lobby({
       <button className="btn copy-link" onClick={copyLink}>
         🔗 Copy invite link
       </button>
-      <p className="subtitle">
-        Friends with the link join in one tap — or share the code instead.
-      </p>
+      <p className="subtitle">Friends with the link join in one tap — or share the code instead.</p>
 
       {room.teamMode ? (
         /* Grouped by colour, so everybody — host or not — can see the teams at
@@ -201,27 +189,27 @@ export default function Lobby({
           <div className="time-row team-row" role="group" aria-labelledby="team-pick-label">
             {[false, true].map((on) => (
               <button
-                key={on ? 'teams' : 'ffa'}
+                key={on ? "teams" : "ffa"}
                 type="button"
                 aria-pressed={room.teamMode === on}
-                className={`time-opt${room.teamMode === on ? ' picked' : ''}`}
+                className={`time-opt${room.teamMode === on ? " picked" : ""}`}
                 onClick={() => onTeams(on)}
               >
-                {on ? 'Teams' : 'Free-for-all'}
+                {on ? "Teams" : "Free-for-all"}
               </button>
             ))}
           </div>
         ) : (
           /* Not theirs to set, but theirs to know: whether the colour they pick
              puts them on somebody's side is the whole of the next row. */
-          <p className="team-set">{room.teamMode ? 'Teams' : 'Free-for-all'}</p>
+          <p className="team-set">{room.teamMode ? "Teams" : "Free-for-all"}</p>
         )}
       </div>
 
       {me && (
         <div className="color-pick">
           <p className="pick-label" id="color-pick-label">
-            {room.teamMode ? 'Your team' : 'Your colour'}
+            {room.teamMode ? "Your team" : "Your colour"}
           </p>
           {/* A group of toggles rather than a radiogroup: these are tabbed
               through one by one, and radio roles would promise the arrow-key
@@ -233,13 +221,13 @@ export default function Lobby({
                 // Every colour stays pickable — picking one is joining that
                 // team — and carries how many are on it already.
                 const on = byColor.get(i) ?? [];
-                const names = on.map((p) => p.name).join(', ');
+                const names = on.map((p) => p.name).join(", ");
                 return (
                   <button
                     key={c.name}
                     type="button"
                     aria-pressed={mine}
-                    className={`swatch-pick${mine ? ' mine' : ''}`}
+                    className={`swatch-pick${mine ? " mine" : ""}`}
                     style={{ backgroundColor: c.main }}
                     onClick={() => !mine && onColor(i)}
                     aria-label={on.length ? `${c.name} team — ${names}` : `${c.name} team`}
@@ -262,7 +250,7 @@ export default function Lobby({
                   // Taken colours stay on show rather than disappearing, so the
                   // row does not reshuffle under your finger as people join.
                   disabled={holder !== undefined}
-                  className={`swatch-pick${mine ? ' mine' : ''}`}
+                  className={`swatch-pick${mine ? " mine" : ""}`}
                   style={{ backgroundColor: c.main }}
                   onClick={() => !mine && onColor(i)}
                   aria-label={holder !== undefined ? `${c.name} — taken by ${holder}` : c.name}
@@ -284,10 +272,10 @@ export default function Lobby({
                 it is one of the settings, not the absence of the setting. */}
             {[null, ...TIME_CONTROLS.map((t) => t.id)].map((id) => (
               <button
-                key={id ?? 'none'}
+                key={id ?? "none"}
                 type="button"
                 aria-pressed={room.timeControlId === id}
-                className={`time-opt${room.timeControlId === id ? ' picked' : ''}`}
+                className={`time-opt${room.timeControlId === id ? " picked" : ""}`}
                 onClick={() => onTimeControl(id)}
               >
                 {timeControlLabel(id)}
@@ -312,10 +300,10 @@ export default function Lobby({
                 exactly as "No clock" is. */}
             {[null, ...TOURNAMENT_ROUNDS].map((rounds) => (
               <button
-                key={rounds ?? 'single'}
+                key={rounds ?? "single"}
                 type="button"
                 aria-pressed={room.tournamentRounds === rounds}
-                className={`time-opt${room.tournamentRounds === rounds ? ' picked' : ''}`}
+                className={`time-opt${room.tournamentRounds === rounds ? " picked" : ""}`}
                 onClick={() => onTournament(rounds)}
               >
                 {tournamentLabel(rounds)}
@@ -347,7 +335,7 @@ export default function Lobby({
                 key={shape.id}
                 type="button"
                 aria-pressed={room.mapShapeId === shape.id}
-                className={`map-opt${room.mapShapeId === shape.id ? ' picked' : ''}`}
+                className={`map-opt${room.mapShapeId === shape.id ? " picked" : ""}`}
                 onClick={() => onMapShape(shape.id)}
               >
                 <MiniBoard
@@ -377,13 +365,13 @@ export default function Lobby({
           <div className="time-row chaos-row" role="group" aria-labelledby="chaos-pick-label">
             {[false, true].map((on) => (
               <button
-                key={on ? 'on' : 'off'}
+                key={on ? "on" : "off"}
                 type="button"
                 aria-pressed={room.chaos === on}
-                className={`time-opt${room.chaos === on ? ' picked' : ''}`}
+                className={`time-opt${room.chaos === on ? " picked" : ""}`}
                 onClick={() => onChaos(on)}
               >
-                {on ? 'Power-ups' : 'Off'}
+                {on ? "Power-ups" : "Off"}
               </button>
             ))}
           </div>
@@ -391,7 +379,7 @@ export default function Lobby({
           /* Not theirs to set, but very much theirs to know: a board that
              sprouts power-ups is a different game, and finding that out once
              the first one lands is a nasty surprise. */
-          <p className="chaos-set">{room.chaos ? 'Power-ups' : 'Off'}</p>
+          <p className="chaos-set">{room.chaos ? "Power-ups" : "Off"}</p>
         )}
       </div>
 
@@ -402,12 +390,12 @@ export default function Lobby({
           onClick={onStart}
         >
           {room.players.length < 2
-            ? 'Waiting for players…'
+            ? "Waiting for players…"
             : tooFewTeams
-              ? 'Pick at least two teams'
+              ? "Pick at least two teams"
               : unevenTeams
-                ? 'Teams must be the same size'
-                : 'Start game'}
+                ? "Teams must be the same size"
+                : "Start game"}
         </button>
       ) : (
         <p className="waiting">Waiting for the host to start…</p>

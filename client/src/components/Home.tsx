@@ -1,7 +1,7 @@
-import { useState } from 'react';
-import HowToPlay from './HowToPlay';
+import { useState } from "react";
+import HowToPlay from "./HowToPlay";
 
-export const NAME_KEY = 'colorwars-name';
+export const NAME_KEY = "colorwars-name";
 
 export default function Home({
   onCreate,
@@ -15,8 +15,8 @@ export default function Home({
   invite: string | null;
   onDismissInvite: () => void;
 }) {
-  const [name, setName] = useState(() => localStorage.getItem(NAME_KEY) ?? '');
-  const [code, setCode] = useState('');
+  const [name, setName] = useState(() => localStorage.getItem(NAME_KEY) ?? "");
+  const [code, setCode] = useState("");
   const [showRules, setShowRules] = useState(false);
 
   const remember = () => {
@@ -51,7 +51,7 @@ export default function Home({
               autoFocus
               onChange={(e) => setName(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') {
+                if (e.key === "Enter") {
                   remember();
                   onJoin(invite, name.trim());
                 }
@@ -74,62 +74,62 @@ export default function Home({
           </button>
         </div>
       ) : (
-      <div className="card home">
-        <p className="subtitle">
-          Fill your circles, set off chain reactions, and take over the whole board.
-        </p>
+        <div className="card home">
+          <p className="subtitle">
+            Fill your circles, set off chain reactions, and take over the whole board.
+          </p>
 
-        <label className="field">
-          <span className="field-head">
-            <span>Your name</span>
-            <span className="player-badge">2–8 players</span>
-          </span>
-          <input
-            value={name}
-            maxLength={16}
-            placeholder="e.g. Hayden"
-            onChange={(e) => setName(e.target.value)}
-          />
-        </label>
+          <label className="field">
+            <span className="field-head">
+              <span>Your name</span>
+              <span className="player-badge">2–8 players</span>
+            </span>
+            <input
+              value={name}
+              maxLength={16}
+              placeholder="e.g. Hayden"
+              onChange={(e) => setName(e.target.value)}
+            />
+          </label>
 
-        <button
-          className="btn primary"
-          onClick={() => {
-            remember();
-            onCreate(name.trim());
-          }}
-        >
-          Create a room
-        </button>
-
-        <div className="divider">or join a friend</div>
-
-        <div className="join-row">
-          <input
-            className="code-input"
-            value={code}
-            maxLength={4}
-            placeholder="CODE"
-            onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && code.length === 4) {
-                remember();
-                onJoin(code, name.trim());
-              }
-            }}
-          />
           <button
-            className="btn"
-            disabled={code.length !== 4}
+            className="btn primary"
             onClick={() => {
               remember();
-              onJoin(code, name.trim());
+              onCreate(name.trim());
             }}
           >
-            Join
+            Create a room
           </button>
+
+          <div className="divider">or join a friend</div>
+
+          <div className="join-row">
+            <input
+              className="code-input"
+              value={code}
+              maxLength={4}
+              placeholder="CODE"
+              onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && code.length === 4) {
+                  remember();
+                  onJoin(code, name.trim());
+                }
+              }}
+            />
+            <button
+              className="btn"
+              disabled={code.length !== 4}
+              onClick={() => {
+                remember();
+                onJoin(code, name.trim());
+              }}
+            >
+              Join
+            </button>
+          </div>
         </div>
-      </div>
       )}
 
       <button className="how-to-play-btn" onClick={() => setShowRules(true)}>

@@ -14,13 +14,7 @@
  * Deliberately no artwork either. The server imports this and has no business
  * holding markup, so the glyphs live in `client/src/components/PowerUpIcon.tsx`.
  */
-export type PowerUpKind =
-  | 'overload'
-  | 'shockwave'
-  | 'mutiny'
-  | 'wildfire'
-  | 'crater'
-  | 'quake';
+export type PowerUpKind = "overload" | "shockwave" | "mutiny" | "wildfire" | "crater" | "quake";
 
 export interface PowerUpSpec {
   kind: PowerUpKind;
@@ -42,45 +36,45 @@ export interface PowerUpSpec {
 
 export const POWER_UPS: PowerUpSpec[] = [
   {
-    kind: 'overload',
-    label: 'Overload',
-    callout: 'OVERLOAD!',
-    blurb: 'The square you took fills to four dots and bursts on the spot.',
+    kind: "overload",
+    label: "Overload",
+    callout: "OVERLOAD!",
+    blurb: "The square you took fills to four dots and bursts on the spot.",
     weight: 22,
   },
   {
-    kind: 'shockwave',
-    label: 'Shockwave',
-    callout: 'SHOCKWAVE!',
-    blurb: 'Throws a dot into each of the four diagonal squares, capturing them.',
+    kind: "shockwave",
+    label: "Shockwave",
+    callout: "SHOCKWAVE!",
+    blurb: "Throws a dot into each of the four diagonal squares, capturing them.",
     weight: 18,
   },
   {
-    kind: 'mutiny',
-    label: 'Mutiny',
-    callout: 'MUTINY!',
-    blurb: 'The biggest enemy circle anywhere on the board changes hands to you, dots and all.',
+    kind: "mutiny",
+    label: "Mutiny",
+    callout: "MUTINY!",
+    blurb: "The biggest enemy circle anywhere on the board changes hands to you, dots and all.",
     weight: 15,
   },
   {
-    kind: 'wildfire',
-    label: 'Wildfire',
-    callout: 'WILDFIRE!',
-    blurb: 'Every empty square above, below, left and right becomes a one-dot circle of yours.',
+    kind: "wildfire",
+    label: "Wildfire",
+    callout: "WILDFIRE!",
+    blurb: "Every empty square above, below, left and right becomes a one-dot circle of yours.",
     weight: 18,
   },
   {
-    kind: 'crater',
-    label: 'Crater',
-    callout: 'CRATER!',
-    blurb: 'Wipes that square and its four neighbours off the board — your own new circle included.',
+    kind: "crater",
+    label: "Crater",
+    callout: "CRATER!",
+    blurb: "Wipes that square and its four neighbours off the board — your own new circle included.",
     weight: 15,
   },
   {
-    kind: 'quake',
-    label: 'Quake',
-    callout: 'QUAKE!',
-    blurb: 'Every circle on the board loses a dot. Yours too.',
+    kind: "quake",
+    label: "Quake",
+    callout: "QUAKE!",
+    blurb: "Every circle on the board loses a dot. Yours too.",
     weight: 12,
   },
 ];

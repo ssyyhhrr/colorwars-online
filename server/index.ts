@@ -1,12 +1,12 @@
-import fs from 'node:fs';
-import { createServer } from 'node:http';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import express from 'express';
-import { Server } from 'socket.io';
-import { DEFAULT_PORT, listenWithFallback } from './port';
-import { ANCHOR, hasAnchor, roomLineFor, withRoomLine } from './preview';
-import { registerHandlers, roomFacts } from './rooms';
+import fs from "node:fs";
+import { createServer } from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import express from "express";
+import { Server } from "socket.io";
+import { DEFAULT_PORT, listenWithFallback } from "./port";
+import { ANCHOR, hasAnchor, roomLineFor, withRoomLine } from "./preview";
+import { registerHandlers, roomFacts } from "./rooms";
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -14,36 +14,36 @@ const app = express();
 const httpServer = createServer(app);
 const io = new Server(httpServer);
 
-const clientDist = path.resolve(dirname, '../client/dist');
+const clientDist = path.resolve(dirname, "../client/dist");
 
 /**
  * The id of the client build being served, or null when there is none to serve
  * (the dev server hands out the page instead). Read once, for the same reason
  * as index.html below.
  */
-const buildIdPath = path.join(clientDist, 'build-id.txt');
-const buildId = fs.existsSync(buildIdPath) ? fs.readFileSync(buildIdPath, 'utf8').trim() : null;
+const buildIdPath = path.join(clientDist, "build-id.txt");
+const buildId = fs.existsSync(buildIdPath) ? fs.readFileSync(buildIdPath, "utf8").trim() : null;
 
 // For the Docker HEALTHCHECK and anything else that only wants to know the
 // server is up. Ahead of the page routes, which answer every path.
-app.get('/healthz', (_req, res) => {
-  res.set('Cache-Control', 'no-store');
-  res.type('text').send('ok');
+app.get("/healthz", (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.type("text").send("ok");
 });
 
-io.on('connection', (socket) => {
+io.on("connection", (socket) => {
   // First, so it is the first thing a tab hears — before any room state that an
   // out-of-date page would draw wrongly. Every connection, reconnects included:
   // a tab left asleep through a deploy only finds out when it reconnects.
-  if (buildId) socket.emit('server:build', buildId);
+  if (buildId) socket.emit("server:build", buildId);
   registerHandlers(io, socket);
 });
 
 if (fs.existsSync(clientDist)) {
-  const indexPath = path.join(clientDist, 'index.html');
+  const indexPath = path.join(clientDist, "index.html");
   // Read once. The page is only rebuilt by a build, and a build is followed by
   // a restart — the same lifetime the static handler below assumes.
-  const indexHtml = fs.readFileSync(indexPath, 'utf8');
+  const indexHtml = fs.readFileSync(indexPath, "utf8");
   if (!hasAnchor(indexHtml)) {
     console.warn(`index.html no longer contains \`${ANCHOR}\` — links to a room will not name it.`);
   }
@@ -56,19 +56,19 @@ if (fs.existsSync(clientDist)) {
    * Everything else — the app itself, every asset, a link to the game with no
    * room on it — falls straight through to the file on disk.
    */
-  app.get(['/', '/index.html'], (req, res, next) => {
+  app.get(["/", "/index.html"], (req, res, next) => {
     const room = roomFacts(req.query.room);
     if (!room) return next();
     // What this says stops being true when the room does, which could be in a
     // few minutes. Nothing in front of us should be keeping a copy.
-    res.set('Cache-Control', 'no-store');
-    res.type('html').send(withRoomLine(indexHtml, roomLineFor(room)));
+    res.set("Cache-Control", "no-store");
+    res.type("html").send(withRoomLine(indexHtml, roomLineFor(room)));
   });
 
   app.use(express.static(clientDist));
-  app.get('*', (_req, res) => res.sendFile(indexPath));
+  app.get("*", (_req, res) => res.sendFile(indexPath));
 } else {
-  app.get('/', (_req, res) =>
+  app.get("/", (_req, res) =>
     res
       .status(200)
       .send('Color Wars server is running. Build the client with "npm run build" or use "npm run dev".'),
@@ -90,7 +90,7 @@ listenWithFallback(httpServer, {
     console.log(`Color Wars Online server listening on http://localhost:${port}`);
     // Machine-readable line for scripts/dev.ts, which needs the real port to
     // point the Vite proxy at it.
-    if (process.env.COLORWARS_ANNOUNCE_PORT === '1') console.log(`COLORWARS_PORT=${port}`);
+    if (process.env.COLORWARS_ANNOUNCE_PORT === "1") console.log(`COLORWARS_PORT=${port}`);
   })
   .catch((err: Error) => {
     console.error(err.message);

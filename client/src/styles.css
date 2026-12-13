@@ -11,7 +11,12 @@ body,
 }
 
 body {
-  font-family: 'Segoe UI', 'Trebuchet MS', system-ui, -apple-system, sans-serif;
+  font-family:
+    "Segoe UI",
+    "Trebuchet MS",
+    system-ui,
+    -apple-system,
+    sans-serif;
   color: #3a3a34;
   -webkit-tap-highlight-color: transparent;
 }
@@ -92,7 +97,9 @@ textarea {
   padding: 12px 18px;
   font-weight: 700;
   background: #eceadf;
-  transition: transform 0.08s ease, filter 0.15s ease;
+  transition:
+    transform 0.08s ease,
+    filter 0.15s ease;
 }
 
 .btn:hover:not(:disabled) {
@@ -404,7 +411,9 @@ textarea {
   line-height: 1;
   color: #6d6b61;
   background: rgba(255, 255, 255, 0.55);
-  transition: background 0.15s ease, transform 0.08s ease;
+  transition:
+    background 0.15s ease,
+    transform 0.08s ease;
 }
 
 .how-to-play-btn span {
@@ -1418,7 +1427,10 @@ textarea {
      the wave that empties the seat's last circle rather than on the frame the
      move arrived — and a chip that snapped to half opacity in the middle of an
      animation would read as a glitch rather than as a knockout. */
-  transition: transform 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease,
+    opacity 0.2s ease;
   /* The anchor a callout rises from. */
   position: relative;
 }
@@ -1450,7 +1462,10 @@ textarea {
   /* The page behind is the mover's own page tint while their move is playing
      out, which is the same hue as the text — so the contrast is the halo's job
      rather than the colour's. */
-  text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 8px rgba(255, 255, 255, 0.9);
+  text-shadow:
+    0 0 3px #fff,
+    0 0 3px #fff,
+    0 0 8px rgba(255, 255, 255, 0.9);
   z-index: 3;
   animation: callout-rise 1100ms ease-out forwards;
 }
@@ -1547,7 +1562,9 @@ textarea {
   font-size: 0.8rem;
   min-width: 40px;
   text-align: center;
-  transition: transform 120ms ease, background-color 120ms ease;
+  transition:
+    transform 120ms ease,
+    background-color 120ms ease;
 }
 
 /* The count stepping. It steps once per wave now, in the middle of a cascade,
@@ -1687,9 +1704,7 @@ textarea {
 
      The board is `--board` wide with `--size` columns and one fewer gaps
      between them, so a cell is what is left over, split evenly. */
-  --cell: calc(
-    (var(--board, min(620px, 94vw)) - (var(--size) - 1) * var(--gap)) / var(--size)
-  );
+  --cell: calc((var(--board, min(620px, 94vw)) - (var(--size) - 1) * var(--gap)) / var(--size));
   --cell-r: calc(var(--cell) * 0.18);
   /* Between the two rings on the one square that carries both. Scaled off the
      board like its neighbours: a flat 2px is most of a --pre-ring on an
@@ -1802,28 +1817,20 @@ textarea {
 /* The rainbow itself, under everything. Oversized to its own diagonal and
    centred, so the corners of the square stay covered through a full turn. */
 .power::before {
-  content: '';
+  content: "";
   position: absolute;
   width: 141.5%;
   height: 141.5%;
   top: -20.75%;
   left: -20.75%;
-  background: conic-gradient(
-    #ff3b5c,
-    #ff9f1a,
-    #ffe14d,
-    #35d07f,
-    #2ea8ff,
-    #a05cff,
-    #ff3b5c
-  );
+  background: conic-gradient(#ff3b5c, #ff9f1a, #ffe14d, #35d07f, #2ea8ff, #a05cff, #ff3b5c);
   animation: drop-spin 3.2s linear infinite;
 }
 
 /* The centre, painted back in the square's own colour so what is left of the
    rainbow is a ring around it. */
 .power::after {
-  content: '';
+  content: "";
   position: absolute;
   inset: var(--ring);
   border-radius: calc(var(--drop-r) - var(--ring));
@@ -1883,19 +1890,19 @@ textarea {
   animation: power-fire 0.52s ease-out;
 }
 
-.cell.firing[data-kind='shockwave'] {
+.cell.firing[data-kind="shockwave"] {
   --fire: #cfe9fb;
 }
 
-.cell.firing[data-kind='mutiny'] {
+.cell.firing[data-kind="mutiny"] {
   --fire: #e2d8fa;
 }
 
-.cell.firing[data-kind='wildfire'] {
+.cell.firing[data-kind="wildfire"] {
   --fire: #ffd2bd;
 }
 
-.cell.firing[data-kind='crater'] {
+.cell.firing[data-kind="crater"] {
   --fire: #ddd6bb;
 }
 
@@ -1972,11 +1979,7 @@ textarea {
   --tip-w: min(230px, calc(var(--board) - 16px));
   /* Centred on the square, then pushed back inside the board at the edges.
      Held in its own property because the arrow has to subtract it. */
-  --tip-left: clamp(
-    0px,
-    calc(var(--tip-x) - var(--tip-w) / 2),
-    calc(var(--board) - var(--tip-w))
-  );
+  --tip-left: clamp(0px, calc(var(--tip-x) - var(--tip-w) / 2), calc(var(--board) - var(--tip-w)));
   position: absolute;
   z-index: 8;
   left: var(--tip-left);

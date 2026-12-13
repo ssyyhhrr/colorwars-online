@@ -21,14 +21,14 @@
  *
  *   npx tsx scripts/find-walkout-line.ts
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { applyMove, createGame, gridCounts, isEnded, placementBlocked } from '../shared/game';
-import type { Cell, CellUpdate, GameState } from '../shared/types';
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { applyMove, createGame, gridCounts, isEnded, placementBlocked } from "../shared/game";
+import type { Cell, CellUpdate, GameState } from "../shared/types";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const OUT = join(root, 'tests', 'walkout-line.json');
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const OUT = join(root, "tests", "walkout-line.json");
 
 /** Two players, so two seats to count. */
 const SEATS = 2;
@@ -72,7 +72,7 @@ function legalMoves(state: GameState, seat: number): [number, number][] {
   for (let r = 0; r < state.size; r++) {
     for (let c = 0; c < state.size; c++) {
       const cell = state.grid[r][c];
-      if (state.phase === 'placement') {
+      if (state.phase === "placement") {
         if (cell.owner === null && !placementBlocked(state, r, c)) out.push([r, c]);
       } else if (cell.owner === seat) out.push([r, c]);
     }
@@ -92,7 +92,9 @@ function applyUpdates(grid: Cell[][], updates: CellUpdate[]): Cell[][] {
 }
 
 function sameGrid(a: Cell[][], b: Cell[][]): boolean {
-  return a.every((row, r) => row.every((cell, c) => cell.owner === b[r][c].owner && cell.dots === b[r][c].dots));
+  return a.every((row, r) =>
+    row.every((cell, c) => cell.owner === b[r][c].owner && cell.dots === b[r][c].dots),
+  );
 }
 
 /**
@@ -101,8 +103,8 @@ function sameGrid(a: Cell[][], b: Cell[][]): boolean {
  */
 function fixtureFrom(random: () => number): Fixture | null {
   const state = createGame([
-    { id: 'a', name: 'A', color: 0 },
-    { id: 'b', name: 'B', color: 1 },
+    { id: "a", name: "A", color: 0 },
+    { id: "b", name: "B", color: 1 },
   ]);
   const moves: Move[] = [];
 
@@ -140,7 +142,7 @@ function fixtureFrom(random: () => number): Fixture | null {
     // The property the whole fixture rests on: replaying the sequence lands on
     // the board the engine itself arrived at.
     if (!sameGrid(g, state.grid)) {
-      throw new Error('replaying the cascade did not reproduce the engine board');
+      throw new Error("replaying the cascade did not reproduce the engine board");
     }
     return { moves, cascade: { afterMove: moves.length, waves: counts.length, counts } };
   }
@@ -170,4 +172,4 @@ writeFileSync(OUT, `${JSON.stringify(found, null, 2)}\n`);
 const { cascade } = found;
 console.log(`Wrote ${OUT}: ${shortest} moves.`);
 console.log(`  move ${cascade.afterMove}: ${cascade.waves} waves`);
-for (const [i, c] of cascade.counts.entries()) console.log(`    wave ${i + 1}: ${c.join(' / ')}`);
+for (const [i, c] of cascade.counts.entries()) console.log(`    wave ${i + 1}: ${c.join(" / ")}`);

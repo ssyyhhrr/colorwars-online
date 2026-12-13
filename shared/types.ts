@@ -1,7 +1,7 @@
-import type { PowerUpKind } from './powerups';
+import type { PowerUpKind } from "./powerups";
 
-export type Phase = 'placement' | 'playing' | 'ended';
-export type PlayerStatus = 'active' | 'abandoned' | 'eliminated';
+export type Phase = "placement" | "playing" | "ended";
+export type PlayerStatus = "active" | "abandoned" | "eliminated";
 
 export interface Cell {
   /**
@@ -220,7 +220,7 @@ export interface ExplosionStep {
   effect?: { kind: PowerUpKind; r: number; c: number; seat: number };
 }
 
-export type CalloutKind = 'bang' | 'not-enough' | 'let-back-in' | PowerUpKind;
+export type CalloutKind = "bang" | "not-enough" | "let-back-in" | PowerUpKind;
 
 /**
  * A short piece of text thrown off a player's chip. The server decides what
@@ -333,7 +333,7 @@ export interface TournamentView {
 export interface RoomView {
   code: string;
   hostId: string;
-  status: 'lobby' | 'ingame';
+  status: "lobby" | "ingame";
   players: LobbyPlayer[];
   /**
    * The host's choice of clock, or null for untimed play. Sent to everyone, not
@@ -418,7 +418,7 @@ export interface GameStarted {
   heldFor: number;
 }
 
-export type GameUpdateReason = 'move' | 'pause' | 'resume' | 'abandon' | 'timeout';
+export type GameUpdateReason = "move" | "pause" | "resume" | "abandon" | "timeout";
 
 export interface GameUpdate {
   reason: GameUpdateReason;

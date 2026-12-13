@@ -1,10 +1,10 @@
-import { io } from 'socket.io-client';
+import { io } from "socket.io-client";
 
 /** Set by the build; null under the dev server. See `buildId` in vite.config.ts. */
 declare const __BUILD_ID__: string | null;
 
 /** The server build this tab last reloaded to catch up with, if any. */
-const RELOADED_FOR_KEY = 'colorwars-reloaded-for';
+const RELOADED_FOR_KEY = "colorwars-reloaded-for";
 
 // Same-origin in production; the Vite dev server proxies /socket.io to :3001.
 export const socket = io();
@@ -21,8 +21,8 @@ export const socket = io();
  * — something in between holding on to it — reloading again would never end,
  * and a stale page is better than a tab that cannot stop refreshing.
  */
-socket.on('server:build', (serverBuild: unknown) => {
-  if (!__BUILD_ID__ || typeof serverBuild !== 'string' || serverBuild === __BUILD_ID__) return;
+socket.on("server:build", (serverBuild: unknown) => {
+  if (!__BUILD_ID__ || typeof serverBuild !== "string" || serverBuild === __BUILD_ID__) return;
   try {
     if (sessionStorage.getItem(RELOADED_FOR_KEY) === serverBuild) return;
     sessionStorage.setItem(RELOADED_FOR_KEY, serverBuild);
@@ -44,6 +44,6 @@ socket.on('server:build', (serverBuild: unknown) => {
  * its seat until it says otherwise, and one that went quiet while a game was up
  * would be giving that seat away to whoever asked next.
  */
-socket.on('room:probe', (ack: () => void) => {
-  if (typeof ack === 'function') ack();
+socket.on("room:probe", (ack: () => void) => {
+  if (typeof ack === "function") ack();
 });

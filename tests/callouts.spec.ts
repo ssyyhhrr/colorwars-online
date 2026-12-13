@@ -1,7 +1,7 @@
-import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test, type Browser, type Page } from "@playwright/test";
 
 /**
  * Two real browsers, one real room, and a recorded line of play that is known
@@ -19,18 +19,18 @@ interface Fixture {
     /** 1-based position in `moves`. */
     afterMove: number;
     seat: number;
-    kind: 'bang' | 'not-enough' | 'let-back-in';
+    kind: "bang" | "not-enough" | "let-back-in";
     count: number;
   }[];
 }
 
-const fixture: Fixture = JSON.parse(readFileSync(join(here, 'callout-line.json'), 'utf8'));
+const fixture: Fixture = JSON.parse(readFileSync(join(here, "callout-line.json"), "utf8"));
 
 /** The words the client puts on each kind — kept in step with `Game.tsx`. */
-const TEXT: Record<Fixture['expect'][number]['kind'], string> = {
-  bang: 'BANG!',
-  'not-enough': 'Not enough!',
-  'let-back-in': 'Let back in!',
+const TEXT: Record<Fixture["expect"][number]["kind"], string> = {
+  bang: "BANG!",
+  "not-enough": "Not enough!",
+  "let-back-in": "Let back in!",
 };
 
 /** Two players, so a 5x5 board — see `gridSizeFor`. */
@@ -47,8 +47,8 @@ interface Seat {
 async function openHome(browser: Browser, name: string): Promise<Seat> {
   const context = await browser.newContext();
   const page = await context.newPage();
-  await page.goto('/');
-  await page.getByPlaceholder('e.g. Hayden').fill(name);
+  await page.goto("/");
+  await page.getByPlaceholder("e.g. Hayden").fill(name);
   return { page, name, index: -1 };
 }
 
@@ -66,15 +66,15 @@ async function watchCallouts(page: Page): Promise<void> {
     const w = window as unknown as { __callouts?: unknown[]; __calloutObs?: MutationObserver };
     w.__callouts = [];
     w.__calloutObs?.disconnect();
-    const chips = document.querySelector('.chips');
-    if (!chips) throw new Error('no chips row on screen');
+    const chips = document.querySelector(".chips");
+    if (!chips) throw new Error("no chips row on screen");
     const obs = new MutationObserver((records) => {
       for (const rec of records) {
         for (const node of Array.from(rec.addedNodes)) {
-          if (!(node instanceof HTMLElement) || !node.classList.contains('callout')) continue;
-          const chip = node.closest('.chip');
+          if (!(node instanceof HTMLElement) || !node.classList.contains("callout")) continue;
+          const chip = node.closest(".chip");
           const seat = chip ? Array.from(chips.children).indexOf(chip) : -1;
-          w.__callouts!.push({ seat, text: (node.textContent ?? '').trim() });
+          w.__callouts!.push({ seat, text: (node.textContent ?? "").trim() });
         }
       }
     });
@@ -97,36 +97,36 @@ async function seenCallouts(page: Page): Promise<{ seat: number; text: string }[
  * It also covers the opening draw, which the board is not playable through.
  */
 async function playMove(seat: Seat, r: number, c: number): Promise<void> {
-  const cell = seat.page.locator('.board .cell').nth(r * SIZE + c);
+  const cell = seat.page.locator(".board .cell").nth(r * SIZE + c);
   await expect(cell).toHaveClass(/clickable/, { timeout: 30_000 });
   await cell.click();
 }
 
-test('callouts rise off the mover chip through a recorded game', async ({ browser }, testInfo) => {
+test("callouts rise off the mover chip through a recorded game", async ({ browser }, testInfo) => {
   // A 28-move replay at a few hundred milliseconds a move, plus the draw.
   test.setTimeout(240_000);
 
-  const host = await openHome(browser, 'Hosty');
-  const guest = await openHome(browser, 'Guesty');
+  const host = await openHome(browser, "Hosty");
+  const guest = await openHome(browser, "Guesty");
 
-  await host.page.getByRole('button', { name: 'Create a room' }).click();
-  const code = ((await host.page.locator('.room-code').innerText()).match(/[A-Z0-9]{4}/) ?? [])[0];
-  expect(code, 'the lobby should show a four-character room code').toBeTruthy();
+  await host.page.getByRole("button", { name: "Create a room" }).click();
+  const code = ((await host.page.locator(".room-code").innerText()).match(/[A-Z0-9]{4}/) ?? [])[0];
+  expect(code, "the lobby should show a four-character room code").toBeTruthy();
 
-  await guest.page.locator('.code-input').fill(code!);
-  await guest.page.getByRole('button', { name: 'Join', exact: true }).click();
-  await expect(guest.page.locator('.player-list li')).toHaveCount(2);
+  await guest.page.locator(".code-input").fill(code!);
+  await guest.page.getByRole("button", { name: "Join", exact: true }).click();
+  await expect(guest.page.locator(".player-list li")).toHaveCount(2);
 
   // Untimed: the time control is left at its default, so a long replay cannot
   // flag somebody in the middle of it.
-  await host.page.getByRole('button', { name: 'Start game' }).click();
+  await host.page.getByRole("button", { name: "Start game" }).click();
 
   // Seats are shuffled when the room starts, so neither browser may assume it
   // holds seat 0. The chips render in seat order, so the name's position in the
   // row is the seat.
   for (const seat of [host, guest]) {
-    await expect(seat.page.locator('.chips .chip')).toHaveCount(2);
-    const names = await seat.page.locator('.chips .chip-name').allInnerTexts();
+    await expect(seat.page.locator(".chips .chip")).toHaveCount(2);
+    const names = await seat.page.locator(".chips .chip-name").allInnerTexts();
     seat.index = names.findIndex((n) => n.trim() === seat.name);
     expect(seat.index, `${seat.name} should hold a seat`).toBeGreaterThanOrEqual(0);
   }
@@ -144,7 +144,7 @@ test('callouts rise off the mover chip through a recorded game', async ({ browse
     // one of those would have missed it.
     const due = fixture.expect
       .filter((e) => e.afterMove === n)
-      .sort((a, b) => (a.kind === 'bang' ? -1 : b.kind === 'bang' ? 1 : 0));
+      .sort((a, b) => (a.kind === "bang" ? -1 : b.kind === "bang" ? 1 : 0));
 
     if (due.length) for (const page of pages) await watchCallouts(page);
 
@@ -158,8 +158,8 @@ test('callouts rise off the mover chip through a recorded game', async ({ browse
     for (const e of due) {
       await host.page.waitForFunction(
         (text) =>
-          [...document.querySelectorAll('.chips .callout')].some(
-            (el) => (el.textContent ?? '').trim() === text,
+          [...document.querySelectorAll(".chips .callout")].some(
+            (el) => (el.textContent ?? "").trim() === text,
           ),
         TEXT[e.kind],
         { timeout: 30_000 },
@@ -167,7 +167,7 @@ test('callouts rise off the mover chip through a recorded game', async ({ browse
       // The chips row plus the strip above it. Not an element screenshot of
       // `.chips`: a callout is positioned above the row and outside its box, so
       // shooting the element alone would clip away the very thing being shown.
-      const box = await host.page.locator('.chips').boundingBox();
+      const box = await host.page.locator(".chips").boundingBox();
       await host.page.screenshot({
         path: testInfo.outputPath(`move-${n}-${e.kind}.png`),
         clip: box
@@ -183,8 +183,7 @@ test('callouts rise off the mover chip through a recorded game', async ({ browse
       await page.waitForFunction(
         (want) => {
           const seen =
-            (window as unknown as { __callouts?: { seat: number; text: string }[] }).__callouts ??
-            [];
+            (window as unknown as { __callouts?: { seat: number; text: string }[] }).__callouts ?? [];
           return want.every(
             (w) => seen.filter((s) => s.seat === w.seat && s.text === w.text).length >= w.count,
           );

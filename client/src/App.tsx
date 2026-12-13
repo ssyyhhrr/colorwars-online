@@ -1,5 +1,5 @@
-import type React from 'react';
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import type React from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import type {
   GameStarted,
   GameState,
@@ -7,16 +7,16 @@ import type {
   MoveBroadcast,
   PauseInfo,
   RoomView,
-} from '../../shared/types';
-import { GREY, NEUTRAL_PAGE, colorFor } from '../../shared/colors';
-import { timeControlLabel } from '../../shared/timeControls';
-import { DEFAULT_SHAPE_ID, mapShapeLabel } from '../../shared/mapShapes';
-import { SQUARE_UP_MS } from '../../shared/timing';
-import Game from './components/Game';
-import Home, { NAME_KEY } from './components/Home';
-import Lobby from './components/Lobby';
-import { socket } from './socket';
-import { getVolume, isMuted, play, preload, setMuted, setVolume } from './sound';
+} from "../../shared/types";
+import { GREY, NEUTRAL_PAGE, colorFor } from "../../shared/colors";
+import { timeControlLabel } from "../../shared/timeControls";
+import { DEFAULT_SHAPE_ID, mapShapeLabel } from "../../shared/mapShapes";
+import { SQUARE_UP_MS } from "../../shared/timing";
+import Game from "./components/Game";
+import Home, { NAME_KEY } from "./components/Home";
+import Lobby from "./components/Lobby";
+import { socket } from "./socket";
+import { getVolume, isMuted, play, preload, setMuted, setVolume } from "./sound";
 
 /**
  * Every seat this browser holds, one per room code. Kept per room because every
@@ -24,9 +24,9 @@ import { getVolume, isMuted, play, preload, setMuted, setVolume } from './sound'
  * overwrite the token another tab is relying on to reclaim its chair in a
  * different one.
  */
-const SEATS_KEY = 'colorwars-seats';
+const SEATS_KEY = "colorwars-seats";
 /** Where the one seat a browser could hold lived before there was one per room. */
-const LEGACY_SESSION_KEY = 'colorwars-session';
+const LEGACY_SESSION_KEY = "colorwars-session";
 /**
  * How long a seat is remembered after it was last taken or reclaimed. Rooms
  * live only in the server's memory, so an entry this old names a room that is
@@ -61,14 +61,14 @@ const TOAST_FADE_MS = 200;
  * control in the first place, which would otherwise play a sample for nothing.
  */
 const VOLUME_KEYS = new Set([
-  'ArrowLeft',
-  'ArrowRight',
-  'ArrowUp',
-  'ArrowDown',
-  'PageUp',
-  'PageDown',
-  'Home',
-  'End',
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "PageUp",
+  "PageDown",
+  "Home",
+  "End",
 ]);
 
 /**
@@ -94,7 +94,7 @@ type Seats = Record<string, Session & { at: number }>;
 function isSession(held: any): held is Session {
   // A session saved before seats had a key of their own has nothing that can
   // reclaim one, so it is not a session any more.
-  return typeof held?.code === 'string' && typeof held?.token === 'string';
+  return typeof held?.code === "string" && typeof held?.token === "string";
 }
 
 function storeSeats(seats: Seats): void {
@@ -105,16 +105,16 @@ function storeSeats(seats: Seats): void {
 function loadSeats(): Seats {
   let raw: any = null;
   try {
-    raw = JSON.parse(localStorage.getItem(SEATS_KEY) ?? 'null');
+    raw = JSON.parse(localStorage.getItem(SEATS_KEY) ?? "null");
   } catch {
     raw = null;
   }
   const now = Date.now();
   const seats: Seats = {};
   let changed = false;
-  for (const [code, held] of Object.entries(raw && typeof raw === 'object' ? raw : {})) {
+  for (const [code, held] of Object.entries(raw && typeof raw === "object" ? raw : {})) {
     const at = (held as any)?.at;
-    if (isSession(held) && held.code === code && typeof at === 'number' && now - at < SEAT_TTL_MS) {
+    if (isSession(held) && held.code === code && typeof at === "number" && now - at < SEAT_TTL_MS) {
       seats[code] = { code, token: held.token, name: held.name, at };
     } else {
       changed = true;
@@ -174,8 +174,12 @@ export function roomLink(code: string): string {
 }
 
 function urlRoomCode(): string {
-  const raw = new URLSearchParams(location.search).get('room') ?? '';
-  return raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+  const raw = new URLSearchParams(location.search).get("room") ?? "";
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "")
+    .slice(0, 4);
 }
 
 /**
@@ -183,15 +187,15 @@ function urlRoomCode(): string {
  * is always the invite link and a reload finds its way back.
  */
 function rememberRoomInUrl(code: string): void {
-  history.replaceState(null, '', `/?room=${code}`);
+  history.replaceState(null, "", `/?room=${code}`);
 }
 
 function clearRoomFromUrl(): void {
-  history.replaceState(null, '', '/');
+  history.replaceState(null, "", "/");
 }
 
 function savedName(): string {
-  return (localStorage.getItem(NAME_KEY) ?? '').trim();
+  return (localStorage.getItem(NAME_KEY) ?? "").trim();
 }
 
 export interface MoveEvent {
@@ -221,14 +225,14 @@ function aged(u: GameUpdate, ms: number): GameUpdate {
   return { ...u, game, pauses };
 }
 
-type Screen = 'home' | 'lobby' | 'game';
+type Screen = "home" | "lobby" | "game";
 
 export default function App() {
-  const [screen, setScreen] = useState<Screen>('home');
+  const [screen, setScreen] = useState<Screen>("home");
   const [room, setRoom] = useState<RoomView | null>(null);
   const [game, setGame] = useState<GameState | null>(null);
-  const [hostId, setHostId] = useState('');
-  const [playerId, setPlayerId] = useState('');
+  const [hostId, setHostId] = useState("");
+  const [playerId, setPlayerId] = useState("");
   const [moveEvent, setMoveEvent] = useState<MoveEvent | null>(null);
   /**
    * When the server stops refusing moves on the board we are looking at, as a
@@ -325,7 +329,7 @@ export default function App() {
     const { game, pauses } = waited > 0 ? aged(u, waited) : u;
     setPauses(pauses);
     setGame(game);
-    if (u.reason === 'move' && u.move) {
+    if (u.reason === "move" && u.move) {
       seqRef.current += 1;
       showingRef.current = seqRef.current;
       setMoveEvent({ seq: seqRef.current, move: u.move, game });
@@ -341,7 +345,7 @@ export default function App() {
     // want to be told about whether or not you were looking at it. Sent only
     // on the drop that opens the grace period, so it cannot repeat. Here
     // rather than on arrival, so it sounds with the pause card going up.
-    if (u.reason === 'pause') play('pause');
+    if (u.reason === "pause") play("pause");
   }, []);
 
   /**
@@ -388,7 +392,7 @@ export default function App() {
   const roster = useRef<string[] | null>(null);
 
   useEffect(() => {
-    if (screen !== 'lobby' || !room) {
+    if (screen !== "lobby" || !room) {
       roster.current = null;
       return;
     }
@@ -404,8 +408,8 @@ export default function App() {
     // simply gone quiet: their seat is held for a minute because they have most
     // likely refreshed, and announcing them gone would be wrong as often as
     // right — nor their return, for the same reason. Their row never moved.
-    if (before.some((id) => !now.includes(id))) play('leave');
-    if (now.some((id) => !before.includes(id))) play('join');
+    if (before.some((id) => !now.includes(id))) play("leave");
+    if (now.some((id) => !before.includes(id))) play("join");
   }, [room, screen]);
 
   useEffect(() => {
@@ -420,7 +424,7 @@ export default function App() {
   // Fetched and decoded on the way into a room, so the first thing that happens
   // in it is not also the thing that has to wait on the network for its sound.
   useEffect(() => {
-    if (screen !== 'home') preload();
+    if (screen !== "home") preload();
   }, [screen]);
 
   const showToast = useCallback(
@@ -450,10 +454,7 @@ export default function App() {
   // whenever a duplicate collapses into the head that is already showing.
   useEffect(() => {
     if (head === undefined || toastState.leaving) return;
-    const t = setTimeout(
-      () => commitToast({ ...toastRef.current, leaving: true }),
-      TOAST_DWELL_MS,
-    );
+    const t = setTimeout(() => commitToast({ ...toastRef.current, leaving: true }), TOAST_DWELL_MS);
     return () => clearTimeout(t);
   }, [head, toastState.leaving, toastDwell, commitToast]);
 
@@ -488,7 +489,7 @@ export default function App() {
     setHeldUntil(0);
     setReveal(null);
     setPauses([]);
-    setPlayerId('');
+    setPlayerId("");
     setSpectating(false);
     spectatingRef.current = false;
   }, [clearMoves]);
@@ -497,7 +498,7 @@ export default function App() {
     (msg?: string) => {
       clearRoomState();
       setInvite(null);
-      setScreen('home');
+      setScreen("home");
       clearRoomFromUrl();
       if (msg) showToast(msg);
     },
@@ -507,14 +508,14 @@ export default function App() {
   /** Enter a room as a watcher: full view of the game, no seat at the table. */
   const spectate = useCallback(
     (code: string, note?: string) => {
-      socket.emit('room:spectate', { code }, (res: any) => {
+      socket.emit("room:spectate", { code }, (res: any) => {
         if (!res?.ok) {
           // There is nothing to watch. Home, rather than a toast over whatever
           // this tab happened to be showing — which after a sleeping phone is a
           // board from a room the server has since torn down.
-          return resetToHome(res?.error ?? 'Could not watch that game');
+          return resetToHome(res?.error ?? "Could not watch that game");
         }
-        setPlayerId('');
+        setPlayerId("");
         setRoom(res.room);
         setHostId(res.hostId);
         setGame(res.game);
@@ -526,7 +527,7 @@ export default function App() {
         setSpectating(true);
         spectatingRef.current = true;
         setInvite(null);
-        setScreen('game');
+        setScreen("game");
         rememberRoomInUrl(res.code);
         if (note) showToast(note);
       });
@@ -541,7 +542,7 @@ export default function App() {
    */
   const rejoinSeat = useCallback(
     (session: Session, onGone: (error?: string) => void) => {
-      socket.emit('room:rejoin', { code: session.code, token: session.token }, (res: any) => {
+      socket.emit("room:rejoin", { code: session.code, token: session.token }, (res: any) => {
         if (!res?.ok) {
           // Another tab holds the seat, and has answered the server to say so —
           // which is why there is nothing to retry here. A seat still held by a
@@ -553,8 +554,8 @@ export default function App() {
           // tab — and this tab must not take a second seat in the same room
           // either.
           if (res?.alreadyConnected) {
-            setScreen((s) => (s === 'home' ? s : 'home'));
-            showToast(res.error ?? 'Already connected in another tab');
+            setScreen((s) => (s === "home" ? s : "home"));
+            showToast(res.error ?? "Already connected in another tab");
             return;
           }
           clearSessionFor(session.code);
@@ -576,13 +577,13 @@ export default function App() {
         if (res.game) {
           setGame(res.game);
           setDealSeq((n) => n + 1);
-          setScreen('game');
+          setScreen("game");
           // Back in their own chair, but the game went on without them: say so,
           // or a grey chip with no explanation reads as the app having lost
           // their seat. A cup says the next round is still theirs, because it
           // is — the seat they just reclaimed is what gets dealt into it.
           const mine = res.game.players.find((p: any) => p.id === res.playerId);
-          if (mine && mine.status !== 'active' && res.game.phase !== 'ended') {
+          if (mine && mine.status !== "active" && res.game.phase !== "ended") {
             const cup = res.room.tournament;
             showToast(
               cup && !cup.finished
@@ -592,7 +593,7 @@ export default function App() {
           }
         } else {
           setGame(null);
-          setScreen('lobby');
+          setScreen("lobby");
         }
       });
     },
@@ -610,12 +611,12 @@ export default function App() {
         rejoinSeat(held, () => joinRoom(code, name));
         return;
       }
-      socket.emit('room:join', { code, name }, (res: any) => {
+      socket.emit("room:join", { code, name }, (res: any) => {
         if (!res?.ok) {
           // The room is real but play is under way — watch it instead of
           // bouncing off a "game already started" error.
-          if (res?.inProgress) return spectate(code, 'Game in progress — you are watching');
-          return showToast(res?.error ?? 'Could not join room');
+          if (res?.inProgress) return spectate(code, "Game in progress — you are watching");
+          return showToast(res?.error ?? "Could not join room");
         }
         saveSession({ code: res.code, token: res.token, name });
         setPlayerId(res.playerId);
@@ -624,7 +625,7 @@ export default function App() {
         setSpectating(false);
         spectatingRef.current = false;
         setInvite(null);
-        setScreen('lobby');
+        setScreen("lobby");
         rememberRoomInUrl(res.code);
       });
     },
@@ -639,20 +640,20 @@ export default function App() {
   const followRoomLink = useCallback(() => {
     const code = urlRoomCode();
     if (code.length !== 4) return;
-    socket.emit('room:lookup', { code }, (res: any) => {
+    socket.emit("room:lookup", { code }, (res: any) => {
       if (!res?.ok) {
         // The code points at nothing, so neither does anything this tab is
         // still showing of it.
-        return resetToHome(res?.error ?? 'Room not found');
+        return resetToHome(res?.error ?? "Room not found");
       }
-      if (res.status === 'ingame') return spectate(code, 'Game in progress — you are watching');
+      if (res.status === "ingame") return spectate(code, "Game in progress — you are watching");
       const name = savedName();
       if (name) return joinRoom(code, name);
       // Stop for a name. The old room has to go or it stays on screen behind the
       // prompt, but the link stays in the address bar: it is where they are
       // going, and it is what a reload should pick up again.
       clearRoomState();
-      setScreen('home');
+      setScreen("home");
       setInvite(code);
     });
   }, [joinRoom, spectate, resetToHome, clearRoomState]);
@@ -670,7 +671,7 @@ export default function App() {
         return;
       }
       rejoinSeat(session, (error) => {
-        setScreen((s) => (s === 'home' ? s : 'home'));
+        setScreen((s) => (s === "home" ? s : "home"));
         // Say why. Being turned away — they gave this seat up, or the host
         // took it off them, or the room has gone — is a rule, not a fault,
         // and silently landing back on the home screen looks like the app
@@ -690,7 +691,7 @@ export default function App() {
       // The game a spectator was watching is over and the room is open again:
       // take a seat, so they are simply in the next game.
       if (spectatingRef.current) {
-        if (view.status !== 'lobby') {
+        if (view.status !== "lobby") {
           setRoom(view);
           setHostId(view.hostId);
           return;
@@ -707,16 +708,16 @@ export default function App() {
           setHeldUntil(0);
           setPauses([]);
           setReveal(null);
-          setScreen('lobby');
+          setScreen("lobby");
         };
         const joinFresh = () => {
           const name = savedName();
-          socket.emit('room:join', { code: view.code, name }, (res: any) => {
+          socket.emit("room:join", { code: view.code, name }, (res: any) => {
             if (!res?.ok) {
               // No seat for them (room filled up). Step out of the broadcast
               // channel too, or the next game would drag this screen along.
-              socket.emit('room:leave');
-              resetToHome(res?.error ?? 'Could not join the next game');
+              socket.emit("room:leave");
+              resetToHome(res?.error ?? "Could not join the next game");
               return;
             }
             takeSeat(res, res.token, name);
@@ -732,11 +733,11 @@ export default function App() {
           joinFresh();
           return;
         }
-        socket.emit('room:rejoin', { code: view.code, token: held.token }, (res: any) => {
+        socket.emit("room:rejoin", { code: view.code, token: held.token }, (res: any) => {
           if (res?.ok) return takeSeat(res, held.token, held.name);
           if (res?.alreadyConnected) {
-            socket.emit('room:leave');
-            resetToHome(res.error ?? 'Already connected in another tab');
+            socket.emit("room:leave");
+            resetToHome(res.error ?? "Already connected in another tab");
             return;
           }
           // That seat is gone, so the memory of it is too.
@@ -747,13 +748,13 @@ export default function App() {
       }
       setRoom(view);
       setHostId(view.hostId);
-      if (view.status === 'lobby') {
+      if (view.status === "lobby") {
         setGame(null);
         clearMoves();
         setHeldUntil(0);
         setPauses([]);
         setReveal(null);
-        setScreen((s) => (s === 'home' ? s : 'lobby'));
+        setScreen((s) => (s === "home" ? s : "lobby"));
       }
     }
 
@@ -769,8 +770,8 @@ export default function App() {
       // Only on the event itself, so someone rejoining a game in progress is
       // not shown a draw that happened without them. The landing point rides
       // along with it, so every player's wheel stops in the same place.
-      setReveal({ spin: typeof payload.spin === 'number' ? payload.spin : 0.5 });
-      setScreen('game');
+      setReveal({ spin: typeof payload.spin === "number" ? payload.spin : 0.5 });
+      setScreen("game");
     }
 
     function onGameUpdate(u: GameUpdate) {
@@ -781,7 +782,7 @@ export default function App() {
       // cut short; see `heldBackRef`. A move only waits if something already
       // is, so the order stays the server's — and the server refuses a move
       // onto a busy board anyway.
-      if (heldBackRef.current.length > 0 || (showingRef.current !== 0 && u.reason !== 'move')) {
+      if (heldBackRef.current.length > 0 || (showingRef.current !== 0 && u.reason !== "move")) {
         heldBackRef.current.push({ update: u, at: Date.now() });
       } else {
         applyUpdate(u, 0);
@@ -792,14 +793,12 @@ export default function App() {
       if (u.abandonedPlayer != null && u.abandonedPlayer >= 0) {
         // Same grey circles either way, but not the same story — being timed
         // out is something that happened to them, not something they did.
-        const timedOut = u.reason === 'timeout';
+        const timedOut = u.reason === "timeout";
         const gone = u.game.players[u.abandonedPlayer];
         // In teams the clock is the team's, and running out of it takes the
         // whole team — so it is the team that is named.
         const who =
-          timedOut && u.game.teamMode && gone
-            ? colorFor(gone.color).name
-            : (gone?.name ?? 'A player');
+          timedOut && u.game.teamMode && gone ? colorFor(gone.color).name : (gone?.name ?? "A player");
         // Sounded whosever seat it was, like the toast beside it: one falling
         // off the board is the table's news and not only its owner's. The same
         // split as the words get — running out of time is something that
@@ -808,14 +807,14 @@ export default function App() {
         // Not on the pause that a dropped player's grace period opens: they are
         // being waited for, not written off, and the lobby draws that line the
         // same way. This is the update that says they are actually gone.
-        play(timedOut ? 'timeout' : 'leave');
+        play(timedOut ? "timeout" : "leave");
         showToast(timedOut ? `${who} ran out of time` : `${who} left the game`);
       }
     }
 
     function onKicked() {
       clearSessionFor(roomCodeRef.current);
-      resetToHome('You were removed from the room');
+      resetToHome("You were removed from the room");
     }
 
     // The room has been torn down under us — everybody left and it was cleared
@@ -823,23 +822,23 @@ export default function App() {
     // screen is a board that will never change again.
     function onRoomClosed() {
       clearSessionFor(roomCodeRef.current);
-      resetToHome('That room has closed');
+      resetToHome("That room has closed");
     }
 
     // The host called the game off. The room update right behind this puts us in
     // the lobby; without the toast the board just vanishes, which reads as a fault.
     function onAborted() {
-      showToast('The host aborted the game');
+      showToast("The host aborted the game");
     }
 
-    socket.on('connect', onConnect);
-    socket.on('disconnect', onDisconnect);
-    socket.on('room:update', onRoomUpdate);
-    socket.on('game:started', onGameStarted);
-    socket.on('game:update', onGameUpdate);
-    socket.on('room:kicked', onKicked);
-    socket.on('room:closed', onRoomClosed);
-    socket.on('room:aborted', onAborted);
+    socket.on("connect", onConnect);
+    socket.on("disconnect", onDisconnect);
+    socket.on("room:update", onRoomUpdate);
+    socket.on("game:started", onGameStarted);
+    socket.on("game:update", onGameUpdate);
+    socket.on("room:kicked", onKicked);
+    socket.on("room:closed", onRoomClosed);
+    socket.on("room:aborted", onAborted);
 
     // The socket starts connecting the moment its module is imported, which is
     // before any of the above is listening. On a slow first render the handshake
@@ -851,87 +850,87 @@ export default function App() {
     // connect already made is a connect that will not be announced again.
     if (socket.connected) onConnect();
     return () => {
-      socket.off('connect', onConnect);
-      socket.off('disconnect', onDisconnect);
-      socket.off('room:update', onRoomUpdate);
-      socket.off('game:started', onGameStarted);
-      socket.off('game:update', onGameUpdate);
-      socket.off('room:kicked', onKicked);
-      socket.off('room:closed', onRoomClosed);
-      socket.off('room:aborted', onAborted);
+      socket.off("connect", onConnect);
+      socket.off("disconnect", onDisconnect);
+      socket.off("room:update", onRoomUpdate);
+      socket.off("game:started", onGameStarted);
+      socket.off("game:update", onGameUpdate);
+      socket.off("room:kicked", onKicked);
+      socket.off("room:closed", onRoomClosed);
+      socket.off("room:aborted", onAborted);
     };
   }, [followRoomLink, resetToHome, showToast, rejoinSeat, clearMoves, applyUpdate]);
 
   const createRoom = (name: string) => {
-    socket.emit('room:create', { name }, (res: any) => {
-      if (!res?.ok) return showToast(res?.error ?? 'Could not create room');
+    socket.emit("room:create", { name }, (res: any) => {
+      if (!res?.ok) return showToast(res?.error ?? "Could not create room");
       saveSession({ code: res.code, token: res.token, name });
       setPlayerId(res.playerId);
       setRoom(res.room);
       setHostId(res.room.hostId);
-      setScreen('lobby');
+      setScreen("lobby");
       rememberRoomInUrl(res.code);
     });
   };
 
   const startGame = () => {
-    socket.emit('game:start', (res: any) => {
-      if (!res?.ok) showToast(res?.error ?? 'Could not start the game');
+    socket.emit("game:start", (res: any) => {
+      if (!res?.ok) showToast(res?.error ?? "Could not start the game");
     });
   };
 
   const makeMove = (r: number, c: number) => {
-    socket.emit('game:move', { r, c }, (res: any) => {
+    socket.emit("game:move", { r, c }, (res: any) => {
       if (!res?.ok && res?.error) showToast(res.error);
     });
   };
 
-  const kickPlayer = (id: string) => socket.emit('room:kick', { playerId: id });
+  const kickPlayer = (id: string) => socket.emit("room:kick", { playerId: id });
 
   // The lobby paints the new colour only once the server has agreed to it, so
   // two players reaching for the same one never both appear to have won it.
   const chooseColor = (color: number) => {
-    socket.emit('room:color', { color }, (res: any) => {
-      if (!res?.ok) showToast(res?.error ?? 'Could not change colour');
+    socket.emit("room:color", { color }, (res: any) => {
+      if (!res?.ok) showToast(res?.error ?? "Could not change colour");
     });
   };
 
   const chooseTimeControl = (id: string | null) => {
-    socket.emit('room:timeControl', { id }, (res: any) => {
-      if (!res?.ok) showToast(res?.error ?? 'Could not set the time control');
+    socket.emit("room:timeControl", { id }, (res: any) => {
+      if (!res?.ok) showToast(res?.error ?? "Could not set the time control");
     });
   };
 
   const chooseTournament = (rounds: number | null) => {
-    socket.emit('room:tournament', { rounds }, (res: any) => {
-      if (!res?.ok) showToast(res?.error ?? 'Could not set the tournament');
+    socket.emit("room:tournament", { rounds }, (res: any) => {
+      if (!res?.ok) showToast(res?.error ?? "Could not set the tournament");
     });
   };
 
   const chooseMapShape = (id: string) => {
-    socket.emit('room:mapShape', { id }, (res: any) => {
-      if (!res?.ok) showToast(res?.error ?? 'Could not set the map shape');
+    socket.emit("room:mapShape", { id }, (res: any) => {
+      if (!res?.ok) showToast(res?.error ?? "Could not set the map shape");
     });
   };
 
   const chooseChaos = (on: boolean) => {
-    socket.emit('room:chaos', { on }, (res: any) => {
-      if (!res?.ok) showToast(res?.error ?? 'Could not set chaos mode');
+    socket.emit("room:chaos", { on }, (res: any) => {
+      if (!res?.ok) showToast(res?.error ?? "Could not set chaos mode");
     });
   };
 
   const chooseTeams = (on: boolean) => {
-    socket.emit('room:teams', { on }, (res: any) => {
-      if (!res?.ok) showToast(res?.error ?? 'Could not set teams');
+    socket.emit("room:teams", { on }, (res: any) => {
+      if (!res?.ok) showToast(res?.error ?? "Could not set teams");
     });
   };
 
-  const playAgain = () => socket.emit('game:playAgain');
+  const playAgain = () => socket.emit("game:playAgain");
 
   // Skipping what is left of the leaderboard's countdown. The server refuses
   // unless one is actually running, so a stale button does nothing.
   const nextRound = () => {
-    socket.emit('game:nextRound', (res: any) => {
+    socket.emit("game:nextRound", (res: any) => {
       if (!res?.ok && res?.error) showToast(res.error);
     });
   };
@@ -939,13 +938,13 @@ export default function App() {
   // Only offered while the openings are still going down; the server holds that
   // line as well, so a stale button is refused rather than obeyed.
   const abortGame = () => {
-    socket.emit('game:abort', (res: any) => {
-      if (!res?.ok) showToast(res?.error ?? 'Could not abort the game');
+    socket.emit("game:abort", (res: any) => {
+      if (!res?.ok) showToast(res?.error ?? "Could not abort the game");
     });
   };
 
   const leaveRoom = () => {
-    socket.emit('room:leave');
+    socket.emit("room:leave");
     clearSessionFor(roomCodeRef.current);
     resetToHome();
   };
@@ -956,7 +955,7 @@ export default function App() {
     setSilent(next);
     // Unmuting is a level change like any other and should be heard at the
     // level it lands on; muting obviously should not be.
-    if (!next) play('move');
+    if (!next) play("move");
   };
 
   // Dragging to zero is a mute, not a level: the remembered level stays where
@@ -970,7 +969,7 @@ export default function App() {
   // One click on release, so the level just chosen can be judged — skipped when
   // the answer is silence, since that is the point of zero.
   const sampleVolume = () => {
-    if (!silent) play('move');
+    if (!silent) play("move");
   };
 
   /**
@@ -986,19 +985,19 @@ export default function App() {
   const holding = moveEvent !== null && settledSeq < moveEvent.seq;
 
   let pageBg = NEUTRAL_PAGE;
-  if (screen === 'game' && game) {
+  if (screen === "game" && game) {
     if (holding) {
       // The mover's colour for as long as their move owns the board, which is
       // what the callout's halo has always assumed — and what stops the page
       // turning the winner's colour at the head of the deciding cascade.
       pageBg = colorFor(game.players[moveEvent.move.playerIndex].color).page;
-    } else if (game.phase === 'ended') {
+    } else if (game.phase === "ended") {
       // The winner is a team — one seat's worth of one, in free-for-all.
       const winner = game.winner != null ? game.teams[game.winner] : null;
       pageBg = winner ? colorFor(winner.color).page : GREY.page;
     } else {
       const current = game.players[game.currentTurn];
-      pageBg = current?.status === 'active' ? colorFor(current.color).page : GREY.page;
+      pageBg = current?.status === "active" ? colorFor(current.color).page : GREY.page;
     }
   }
 
@@ -1024,13 +1023,13 @@ export default function App() {
         // the label that was up a moment ago.
         room.tournament &&
           (room.tournament.decider && !holding
-            ? 'Decider'
+            ? "Decider"
             : `Round ${room.tournament.round}/${room.tournament.rounds}`),
         room.timeControlId && timeControlLabel(room.timeControlId),
         // Last of the rules, for the same reason it is last in the lobby: it is
         // a modifier on all of them rather than one of the set.
-        room.chaos && 'Chaos',
-        room.teamMode && 'Teams',
+        room.chaos && "Chaos",
+        room.teamMode && "Teams",
         // The eye and its count stand in for the watcher's own `· watching`:
         // they are one of the number, so it says what the marker said and how
         // much company they have besides, in a third of the width. Left off
@@ -1058,13 +1057,13 @@ export default function App() {
 
   return (
     <div
-      className={`app${offline ? ' banner-shown' : ''}`}
-      style={{ backgroundColor: pageBg, '--turn-fade': `${SQUARE_UP_MS}ms` } as React.CSSProperties}
+      className={`app${offline ? " banner-shown" : ""}`}
+      style={{ backgroundColor: pageBg, "--turn-fade": `${SQUARE_UP_MS}ms` } as React.CSSProperties}
     >
       {offline && <div className="banner">Connection lost — reconnecting…</div>}
       {head !== undefined && (
         <div
-          className={`toast${toastState.leaving ? ' leaving' : ''}`}
+          className={`toast${toastState.leaving ? " leaving" : ""}`}
           // Gated on the flag rather than on the animation name: the only
           // animation that can end while the pill is leaving is its fade out,
           // and the flag survives any later renaming of the keyframes.
@@ -1078,20 +1077,20 @@ export default function App() {
 
       {/* Outside the centred column, so it sits at the top of the page and
           balances the footer at the bottom rather than riding on the board. */}
-      {screen === 'game' && room && (
+      {screen === "game" && room && (
         <div className="game-top">
           <span className="room-tag">
             {tagItems.map((item, i) => (
               <Fragment key={i}>
                 {/* The one place the tag is allowed to break: an ordinary space
                     between two items that each refuse to. */}
-                {i > 0 && ' '}
+                {i > 0 && " "}
                 <span className="tag-item">
                   {item}
                   {/* The dot belongs to the item before it, so a wrapped line
                       ends in a separator rather than opening with one, which
                       would read as a bullet point. */}
-                  {i < tagItems.length - 1 && ' ·'}
+                  {i < tagItems.length - 1 && " ·"}
                 </span>
               </Fragment>
             ))}
@@ -1103,14 +1102,14 @@ export default function App() {
                 keys already do this; see styles.css. */}
             <div
               className="volume"
-              style={{ '--filled': `${(silent ? 0 : volume) * 100}%` } as React.CSSProperties}
+              style={{ "--filled": `${(silent ? 0 : volume) * 100}%` } as React.CSSProperties}
             >
               <button
                 className="btn tiny volume-icon"
                 onClick={toggleSound}
                 aria-pressed={silent}
-                aria-label={silent ? 'Turn sound on' : 'Turn sound off'}
-                title={silent ? 'Sound off' : 'Sound on'}
+                aria-label={silent ? "Turn sound on" : "Turn sound off"}
+                title={silent ? "Sound off" : "Sound on"}
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                   <path d="M4 9.5h3.2L11.5 6v12L7.2 14.5H4z" fill="currentColor" />
@@ -1163,7 +1162,7 @@ export default function App() {
                 read as a second Leave: mis-hitting Leave forfeits. A spectator
                 has no `playerId`, and `hostId` is never empty, so the same guard
                 keeps it away from watchers. */}
-            {game?.phase === 'placement' &&
+            {game?.phase === "placement" &&
               playerId === hostId &&
               (!room.tournament || room.tournament.round === 1) && (
                 <button className="btn tiny danger top-abort" onClick={abortGame}>
@@ -1178,7 +1177,7 @@ export default function App() {
       )}
 
       <main className="content">
-        {screen === 'home' && (
+        {screen === "home" && (
           <Home
             onCreate={createRoom}
             onJoin={joinRoom}
@@ -1189,7 +1188,7 @@ export default function App() {
             }}
           />
         )}
-        {screen === 'lobby' && room && (
+        {screen === "lobby" && room && (
           <Lobby
             room={room}
             playerId={playerId}
@@ -1205,7 +1204,7 @@ export default function App() {
             onToast={showToast}
           />
         )}
-        {screen === 'game' && game && room && (
+        {screen === "game" && game && room && (
           <Game
             game={game}
             moveEvent={moveEvent}
@@ -1230,14 +1229,14 @@ export default function App() {
       </main>
 
       <footer className="footer">
-        Inspired by “Color Wars” from the{' '}
+        Inspired by “Color Wars” from the{" "}
         <a
           href="https://apps.apple.com/us/app/1-2-3-4-player-games/id1635978552"
           target="_blank"
           rel="noreferrer"
         >
           1 2 3 4 Player Games
-        </a>{' '}
+        </a>{" "}
         app
       </footer>
 

@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import type { PowerUpKind } from '../../../shared/powerups';
+import type { ReactNode } from "react";
+import type { PowerUpKind } from "../../../shared/powerups";
 
 /**
  * The six glyphs, drawn rather than borrowed from the emoji table.

@@ -21,7 +21,9 @@
     "e2e": "tsx scripts/e2e.ts",
     "e2e:browser": "playwright test",
     "test:server": "tsx scripts/test-server.ts",
-    "test": "npm run typecheck && npm run build && npm run test:server && npm run e2e:browser",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "npm run format:check && npm run typecheck && npm run build && npm run test:server && npm run e2e:browser",
     "screenshot": "tsx scripts/screenshot.ts"
   },
   "dependencies": {
@@ -39,6 +41,7 @@
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
+    "prettier": "^3.10.2",
     "typescript": "^5.7.2",
     "vite": "^6.0.0"
   }

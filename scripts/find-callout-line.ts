@@ -23,14 +23,14 @@
  *
  *   npx tsx scripts/find-callout-line.ts
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { applyMove, createGame, isEnded, placementBlocked } from '../shared/game';
-import type { Callout, GameState } from '../shared/types';
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { applyMove, createGame, isEnded, placementBlocked } from "../shared/game";
+import type { Callout, GameState } from "../shared/types";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const OUT = join(root, 'tests', 'callout-line.json');
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const OUT = join(root, "tests", "callout-line.json");
 
 /** `[seat, row, column]` — everything a click needs, and nothing else. */
 type Move = [number, number, number];
@@ -39,7 +39,7 @@ interface Expectation {
   /** The 1-based position of the move in `moves`, placements included. */
   afterMove: number;
   seat: number;
-  kind: Callout['kind'];
+  kind: Callout["kind"];
   /** How many of that kind the move throws — a BANG run is several. */
   count: number;
 }
@@ -61,7 +61,7 @@ function legalMoves(state: GameState, seat: number): [number, number][] {
   for (let r = 0; r < state.size; r++) {
     for (let c = 0; c < state.size; c++) {
       const cell = state.grid[r][c];
-      if (state.phase === 'placement') {
+      if (state.phase === "placement") {
         if (cell.owner === null && !placementBlocked(state, r, c)) out.push([r, c]);
       } else if (cell.owner === seat) out.push([r, c]);
     }
@@ -78,11 +78,11 @@ interface Playout {
 /** One game of random legal moves, played to its end or to a sane ceiling. */
 function playout(random: () => number): Playout {
   const state = createGame([
-    { id: 'a', name: 'A', color: 0 },
-    { id: 'b', name: 'B', color: 1 },
+    { id: "a", name: "A", color: 0 },
+    { id: "b", name: "B", color: 1 },
   ]);
   const moves: Move[] = [];
-  const thrown: Playout['thrown'] = [];
+  const thrown: Playout["thrown"] = [];
 
   while (!isEnded(state) && moves.length < 400) {
     const seat = state.currentTurn;
@@ -105,14 +105,14 @@ function playout(random: () => number): Playout {
  * fixture for it, or null.
  */
 function fixtureFrom({ moves, thrown }: Playout) {
-  const comeback = thrown.find((t) => t.callout.kind === 'let-back-in');
+  const comeback = thrown.find((t) => t.callout.kind === "let-back-in");
   if (!comeback) return null;
 
   // Grouped by move, since a BANG run is several callouts on one move and the
   // count is what the test asserts.
   const bangRuns = new Map<number, Callout[]>();
   for (const t of thrown) {
-    if (t.callout.kind !== 'bang') continue;
+    if (t.callout.kind !== "bang") continue;
     const run = bangRuns.get(t.afterMove) ?? [];
     run.push(t.callout);
     bangRuns.set(t.afterMove, run);
@@ -122,7 +122,7 @@ function fixtureFrom({ moves, thrown }: Playout) {
 
   // Inside the line as cut, so the test is not asserting on a move it never
   // plays.
-  const fizzle = thrown.find((t) => t.callout.kind === 'not-enough' && t.afterMove <= bangAt);
+  const fizzle = thrown.find((t) => t.callout.kind === "not-enough" && t.afterMove <= bangAt);
   if (!fizzle) return null;
 
   const run = bangRuns.get(bangAt)!;
@@ -130,11 +130,11 @@ function fixtureFrom({ moves, thrown }: Playout) {
     {
       afterMove: comeback.afterMove,
       seat: comeback.callout.seat,
-      kind: 'let-back-in',
+      kind: "let-back-in",
       count: 1,
     },
-    { afterMove: fizzle.afterMove, seat: fizzle.callout.seat, kind: 'not-enough', count: 1 },
-    { afterMove: bangAt, seat: run[0].seat, kind: 'bang', count: run.length },
+    { afterMove: fizzle.afterMove, seat: fizzle.callout.seat, kind: "not-enough", count: 1 },
+    { afterMove: bangAt, seat: run[0].seat, kind: "bang", count: run.length },
   ];
   expect.sort((a, b) => a.afterMove - b.afterMove);
 

@@ -1,0 +1,6 @@
+client/dist
+test-results
+playwright-report
+package-lock.json
+# Recorded move lines the browser specs replay, written by scripts/find-*-line.ts.
+tests/*-line.json

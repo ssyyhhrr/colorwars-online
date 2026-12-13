@@ -1,6 +1,6 @@
-import { expect, test } from '@playwright/test';
-import { MAP_SHAPES, playableMask } from '../shared/mapShapes';
-import { applyMove, createGame, gridSizeFor, placementBlocked } from '../shared/game';
+import { expect, test } from "@playwright/test";
+import { MAP_SHAPES, playableMask } from "../shared/mapShapes";
+import { applyMove, createGame, gridSizeFor, placementBlocked } from "../shared/game";
 
 /**
  * The guard behind the map shapes, and the reason there is no runtime fallback
@@ -92,7 +92,7 @@ function oneRegion(shapeId: string, size: number): boolean {
  */
 function seatEveryone(shapeId: string, players: number): number {
   const game = createGame(seatsFor(players), { shapeId });
-  while (game.phase === 'placement') {
+  while (game.phase === "placement") {
     const seat = game.currentTurn;
     const open: [number, number][] = [];
     for (let r = 0; r < game.size; r++) {
@@ -137,7 +137,7 @@ for (const shape of MAP_SHAPES) {
   });
 }
 
-test('the ladder never deals a board wider than the square one, or narrower than the shape', () => {
+test("the ladder never deals a board wider than the square one, or narrower than the shape", () => {
   for (const shape of MAP_SHAPES) {
     for (let n = 2; n <= 8; n++) {
       const size = gridSizeFor(n, shape.id);

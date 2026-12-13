@@ -13,18 +13,18 @@
  * Writes `.github/screenshots/desktop.png` and `.github/screenshots/phone.png`.
  * Set CHROMIUM_PATH to use a Chromium other than Playwright's own.
  */
-import { type ChildProcess, spawn } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { type Browser, type Page, chromium, devices } from '@playwright/test';
+import { type ChildProcess, spawn } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { type Browser, type Page, chromium, devices } from "@playwright/test";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const outDir = path.join(root, '.github', 'screenshots');
-const BASE_URL = 'http://localhost:5173';
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const outDir = path.join(root, ".github", "screenshots");
+const BASE_URL = "http://localhost:5173";
 const SEED = 7;
 const MOVES = 40;
-const NAMES = ['Hayden', 'Robin', 'Sasha', 'Jules'];
+const NAMES = ["Hayden", "Robin", "Sasha", "Jules"];
 
 /** mulberry32: small, seedable, good enough to pick squares. */
 function rng(seed: number): () => number {
@@ -47,7 +47,7 @@ async function isUp(): Promise<boolean> {
 
 async function startDevServer(): Promise<ChildProcess | null> {
   if (await isUp()) return null;
-  const child = spawn('npm', ['run', 'dev'], { cwd: root, stdio: 'ignore', detached: true });
+  const child = spawn("npm", ["run", "dev"], { cwd: root, stdio: "ignore", detached: true });
   for (let i = 0; i < 60; i++) {
     if (await isUp()) return child;
     await new Promise((r) => setTimeout(r, 1000));
@@ -58,12 +58,12 @@ async function startDevServer(): Promise<ChildProcess | null> {
 async function openHome(
   browser: Browser,
   name: string,
-  options: Parameters<Browser['newContext']>[0],
+  options: Parameters<Browser["newContext"]>[0],
 ): Promise<Page> {
   const context = await browser.newContext({ baseURL: BASE_URL, ...options });
   const page = await context.newPage();
-  await page.goto('/');
-  await page.getByPlaceholder('e.g. Hayden').fill(name);
+  await page.goto("/");
+  await page.getByPlaceholder("e.g. Hayden").fill(name);
   return page;
 }
 
@@ -72,7 +72,7 @@ async function main(): Promise<void> {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   try {
     const desktop = { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 };
-    const phone = devices['iPhone 13'];
+    const phone = devices["iPhone 13"];
     const quiet = { viewport: { width: 800, height: 600 } };
     const pages = [
       await openHome(browser, NAMES[0], desktop),
@@ -82,15 +82,18 @@ async function main(): Promise<void> {
     ];
     const [host] = pages;
 
-    await host.getByRole('button', { name: 'Create a room' }).click();
-    const code = ((await host.locator('.room-code').innerText()).match(/[A-Z0-9]{4}/) ?? [])[0];
-    if (!code) throw new Error('the lobby did not show a room code');
+    await host.getByRole("button", { name: "Create a room" }).click();
+    const code = ((await host.locator(".room-code").innerText()).match(/[A-Z0-9]{4}/) ?? [])[0];
+    if (!code) throw new Error("the lobby did not show a room code");
     for (const guest of pages.slice(1)) {
-      await guest.locator('.code-input').fill(code);
-      await guest.getByRole('button', { name: 'Join', exact: true }).click();
+      await guest.locator(".code-input").fill(code);
+      await guest.getByRole("button", { name: "Join", exact: true }).click();
     }
-    await host.locator('.player-list li').nth(NAMES.length - 1).waitFor();
-    await host.getByRole('button', { name: 'Start game' }).click();
+    await host
+      .locator(".player-list li")
+      .nth(NAMES.length - 1)
+      .waitFor();
+    await host.getByRole("button", { name: "Start game" }).click();
 
     const random = rng(SEED);
     for (let move = 0; move < MOVES; move++) {
@@ -101,9 +104,9 @@ async function main(): Promise<void> {
       for (let tries = 0; !mover && tries < 300; tries++) {
         for (const page of pages) {
           const cells = await page
-            .locator('.board .cell')
+            .locator(".board .cell")
             .evaluateAll((all) =>
-              all.flatMap((cell, i) => (cell.classList.contains('clickable') ? [i] : [])),
+              all.flatMap((cell, i) => (cell.classList.contains("clickable") ? [i] : [])),
             );
           if (cells.length) [mover, open] = [page, cells];
         }
@@ -111,7 +114,7 @@ async function main(): Promise<void> {
       }
       if (!mover) throw new Error(`nobody could move at move ${move + 1}`);
       await mover
-        .locator('.board .cell')
+        .locator(".board .cell")
         .nth(open[Math.floor(random() * open.length)])
         .click();
     }
@@ -121,8 +124,8 @@ async function main(): Promise<void> {
     mkdirSync(outDir, { recursive: true });
     // Clicking a square can scroll the page; the pictures start at the top.
     for (const page of pages) await page.evaluate(() => window.scrollTo(0, 0));
-    await pages[0].screenshot({ path: path.join(outDir, 'desktop.png'), fullPage: true });
-    await pages[1].screenshot({ path: path.join(outDir, 'phone.png'), fullPage: true });
+    await pages[0].screenshot({ path: path.join(outDir, "desktop.png"), fullPage: true });
+    await pages[1].screenshot({ path: path.join(outDir, "phone.png"), fullPage: true });
     console.log(`Wrote desktop.png and phone.png to ${path.relative(root, outDir)}/`);
   } finally {
     await browser.close();

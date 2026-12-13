@@ -3,13 +3,13 @@
  * it actually got (it walks past busy ones), then starts Vite pointed at that
  * port. Vite finds its own free port for the client.
  */
-import { type ChildProcess, spawn } from 'node:child_process';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { type ChildProcess, spawn } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const TSX_CLI = path.join(root, 'node_modules', 'tsx', 'dist', 'cli.mjs');
-const VITE_CLI = path.join(root, 'node_modules', 'vite', 'bin', 'vite.js');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const TSX_CLI = path.join(root, "node_modules", "tsx", "dist", "cli.mjs");
+const VITE_CLI = path.join(root, "node_modules", "vite", "bin", "vite.js");
 const PORT_ANNOUNCE = /^COLORWARS_PORT=(\d+)$/m;
 const STARTUP_TIMEOUT_MS = 30_000;
 
@@ -25,19 +25,19 @@ function shutdown(code = 0): void {
   process.exit(code);
 }
 
-process.on('SIGINT', () => shutdown(0));
-process.on('SIGTERM', () => shutdown(0));
+process.on("SIGINT", () => shutdown(0));
+process.on("SIGTERM", () => shutdown(0));
 
 /** Prefixes each line so server and client output stay tellable apart. */
 function pipeOutput(child: ChildProcess, label: string, onLine?: (line: string) => void): void {
   for (const stream of [child.stdout, child.stderr]) {
     if (!stream) continue;
-    let buffer = '';
-    stream.setEncoding('utf8');
-    stream.on('data', (chunk: string) => {
+    let buffer = "";
+    stream.setEncoding("utf8");
+    stream.on("data", (chunk: string) => {
       buffer += chunk;
       const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() ?? '';
+      buffer = lines.pop() ?? "";
       for (const line of lines) {
         onLine?.(line);
         if (PORT_ANNOUNCE.test(line)) continue; // internal signal, not for humans
@@ -49,10 +49,10 @@ function pipeOutput(child: ChildProcess, label: string, onLine?: (line: string) 
 
 function startServer(): Promise<number> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [TSX_CLI, 'watch', 'server/index.ts'], {
+    const child = spawn(process.execPath, [TSX_CLI, "watch", "server/index.ts"], {
       cwd: root,
-      env: { ...process.env, COLORWARS_ANNOUNCE_PORT: '1' },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, COLORWARS_ANNOUNCE_PORT: "1" },
+      stdio: ["ignore", "pipe", "pipe"],
     });
     children.push(child);
 
@@ -60,10 +60,10 @@ function startServer(): Promise<number> {
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      reject(new Error('Server did not report a port within 30s.'));
+      reject(new Error("Server did not report a port within 30s."));
     }, STARTUP_TIMEOUT_MS);
 
-    pipeOutput(child, 'server', (line) => {
+    pipeOutput(child, "server", (line) => {
       const match = line.match(PORT_ANNOUNCE);
       if (!match || settled) return;
       settled = true;
@@ -71,31 +71,31 @@ function startServer(): Promise<number> {
       resolve(Number(match[1]));
     });
 
-    child.on('exit', (code) => {
+    child.on("exit", (code) => {
       if (!settled) {
         settled = true;
         clearTimeout(timer);
         reject(new Error(`Server exited with code ${code} before starting.`));
       } else if (!shuttingDown) {
-        console.error('[dev] Server stopped — shutting down.');
+        console.error("[dev] Server stopped — shutting down.");
         shutdown(code ?? 1);
       }
     });
-    child.on('error', reject);
+    child.on("error", reject);
   });
 }
 
 function startClient(serverPort: number): void {
-  const child = spawn(process.execPath, [VITE_CLI, '--config', 'client/vite.config.ts'], {
+  const child = spawn(process.execPath, [VITE_CLI, "--config", "client/vite.config.ts"], {
     cwd: root,
     env: { ...process.env, COLORWARS_SERVER_PORT: String(serverPort) },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ["ignore", "pipe", "pipe"],
   });
   children.push(child);
-  pipeOutput(child, 'client');
-  child.on('exit', (code) => {
+  pipeOutput(child, "client");
+  child.on("exit", (code) => {
     if (shuttingDown) return;
-    console.error('[dev] Vite stopped — shutting down.');
+    console.error("[dev] Vite stopped — shutting down.");
     shutdown(code ?? 1);
   });
 }

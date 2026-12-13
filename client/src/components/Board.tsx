@@ -1,12 +1,5 @@
-﻿import { useEffect, useMemo, useRef, useState } from 'react';
-import type {
-  Callout,
-  Cell,
-  CellUpdate,
-  GameState,
-  GameTeam,
-  Phase,
-} from '../../../shared/types';
+﻿import { useEffect, useMemo, useRef, useState } from "react";
+import type { Callout, Cell, CellUpdate, GameState, GameTeam, Phase } from "../../../shared/types";
 import {
   cellCounts,
   gridCounts,
@@ -15,22 +8,22 @@ import {
   nextTurnPhase,
   placementBlocked,
   teamOf,
-} from '../../../shared/game';
-import { playableMask } from '../../../shared/mapShapes';
+} from "../../../shared/game";
+import { playableMask } from "../../../shared/mapShapes";
 // A circle going off takes two beats: its dots turn into a square, then the
 // corners are thrown at the neighbours. Every explosion gets both, whether a
 // player tapped it or a chain reached it, and however long the chain runs on.
 // These live in shared because the server holds the next player's clock for
 // exactly as long as the board here makes them wait — see `moveShowMs`.
-import { EFFECT_MS, FLIGHT_MS, SQUARE_UP_MS, moveShowMs } from '../../../shared/timing';
-import { GREY, colorFor } from '../../../shared/colors';
-import { type PowerUpKind, powerUpByKind } from '../../../shared/powerups';
-import type { MoveEvent } from '../App';
-import { dotPositions, dotStyle } from '../dots';
-import { CAPTURE_GAP_MS, KO_RATE, play, playCapture } from '../sound';
-import PowerUpIcon from './PowerUpIcon';
+import { EFFECT_MS, FLIGHT_MS, SQUARE_UP_MS, moveShowMs } from "../../../shared/timing";
+import { GREY, colorFor } from "../../../shared/colors";
+import { type PowerUpKind, powerUpByKind } from "../../../shared/powerups";
+import type { MoveEvent } from "../App";
+import { dotPositions, dotStyle } from "../dots";
+import { CAPTURE_GAP_MS, KO_RATE, play, playCapture } from "../sound";
+import PowerUpIcon from "./PowerUpIcon";
 
-type Dir = 'up' | 'down' | 'left' | 'right';
+type Dir = "up" | "down" | "left" | "right";
 
 /** A circle mid-explosion: emptied, with a copy flying at each neighbour. */
 interface Burst {
@@ -115,10 +108,10 @@ function applyUpdates(grid: Cell[][], updates: CellUpdate[]): Cell[][] {
  */
 function dirsFrom(r: number, c: number, size: number, mask: boolean[][]): Dir[] {
   const out: Dir[] = [];
-  if (r > 0 && mask[r - 1][c]) out.push('up');
-  if (r < size - 1 && mask[r + 1][c]) out.push('down');
-  if (c > 0 && mask[r][c - 1]) out.push('left');
-  if (c < size - 1 && mask[r][c + 1]) out.push('right');
+  if (r > 0 && mask[r - 1][c]) out.push("up");
+  if (r < size - 1 && mask[r + 1][c]) out.push("down");
+  if (c > 0 && mask[r][c - 1]) out.push("left");
+  if (c < size - 1 && mask[r][c + 1]) out.push("right");
   return out;
 }
 
@@ -128,7 +121,7 @@ function dirsFrom(r: number, c: number, size: number, mask: boolean[][]): Dir[] 
  */
 function boardColor(team: GameTeam | undefined): string {
   if (!team) return GREY.main;
-  return team.status === 'abandoned' ? GREY.main : colorFor(team.color).main;
+  return team.status === "abandoned" ? GREY.main : colorFor(team.color).main;
 }
 
 /**
@@ -140,7 +133,7 @@ function boardColor(team: GameTeam | undefined): string {
  */
 function targetable(cell: Cell | undefined, phase: Phase, mine: number): boolean {
   if (!cell) return false;
-  return phase === 'placement' ? cell.owner === null : cell.owner === mine;
+  return phase === "placement" ? cell.owner === null : cell.owner === mine;
 }
 
 /** Is this square still exactly the one the premove was set on? */
@@ -309,8 +302,7 @@ export default function Board({
   };
 
   /** The board on screen with these squares changed. */
-  const bumpGrid = (updates: CellUpdate[]): Cell[][] =>
-    showGrid(applyUpdates(gridRef.current, updates));
+  const bumpGrid = (updates: CellUpdate[]): Cell[][] => showGrid(applyUpdates(gridRef.current, updates));
 
   const commitView = (next: BoardView): BoardView => {
     viewRef.current = next;
@@ -341,12 +333,10 @@ export default function Board({
     // One note per beat, not one per seat: several can go out together and two
     // copies of the same file at the same instant is twice the amplitude, not
     // twice the news.
-    const remaining = game.teams.filter(
-      (t, i) => t.status !== 'abandoned' && !out.includes(i),
-    ).length;
+    const remaining = game.teams.filter((t, i) => t.status !== "abandoned" && !out.includes(i)).length;
     // Suppressed on the beat that decides the game: win/lose lands
     // RESULT_BEAT_MS later and says it louder.
-    if (remaining > 1) play('lose', KO_RATE);
+    if (remaining > 1) play("lose", KO_RATE);
   };
 
   // Published from an effect rather than from inside a render — and from the
@@ -362,10 +352,7 @@ export default function Board({
    * the size and never changes once the board is dealt — and memoised because
    * every square of every render asks it.
    */
-  const playable = useMemo(
-    () => playableMask(game.shapeId, game.size),
-    [game.shapeId, game.size],
-  );
+  const playable = useMemo(() => playableMask(game.shapeId, game.size), [game.shapeId, game.size]);
 
   /**
    * The server has said how long it is still holding this board. Declared
@@ -392,7 +379,7 @@ export default function Board({
        * played.
        */
       const eliminated = finalGame.teams
-        .map((t, i) => (t.status === 'eliminated' ? i : -1))
+        .map((t, i) => (t.status === "eliminated" ? i : -1))
         .filter((i) => i >= 0);
       // This move reveals its own knockouts from scratch. A seat that was
       // already out before it began keeps its grey — and, being no news, makes
@@ -410,7 +397,7 @@ export default function Board({
       // to a turn that took itself — and neither is anything to tell the rest
       // of the table about. What somebody else's move did is still heard: a
       // cascade sounds for whoever is watching it cross the board.
-      if (move.playerIndex === myIndex) play('move');
+      if (move.playerIndex === myIndex) play("move");
       // From here the board is this move's, until it has been shown and had its
       // beat. Whatever happens below, nothing waiting on a turn may cut in.
       settle(true);
@@ -473,7 +460,7 @@ export default function Board({
               // Nothing changes hands, so there is nothing to republish.
               bumpGrid([quietDrop]);
               setDropped(cellKey(quietDrop.r, quietDrop.c));
-              play('power', 0.72);
+              play("power", 0.72);
             }
           }, squareUp),
         );
@@ -529,7 +516,7 @@ export default function Board({
               setBursts(NO_BURSTS);
               setLanded(NOWHERE);
               setFiring({ kind: effect.kind, r: effect.r, c: effect.c });
-              play('power');
+              play("power");
             }, fireAt),
           );
           timers.current.push(setTimeout(() => setFiring(null), fireAt + EFFECT_MS));
@@ -629,7 +616,7 @@ export default function Board({
             // cascade: it was not part of what the move did.
             if (drop) {
               setDropped(cellKey(drop.r, drop.c));
-              play('power', 0.72);
+              play("power", 0.72);
             }
           },
           moveShowMs(waveCount, effectCount),
@@ -645,7 +632,7 @@ export default function Board({
       // happened here.
       commitView({
         counts: cellCounts(game),
-        out: game.teams.map((t, i) => (t.status === 'eliminated' ? i : -1)).filter((i) => i >= 0),
+        out: game.teams.map((t, i) => (t.status === "eliminated" ? i : -1)).filter((i) => i >= 0),
       });
       setBursts(NO_BURSTS);
       setLanded(NOWHERE);
@@ -699,7 +686,7 @@ export default function Board({
    * through `targetable`, so "in `blocked`" and "dimmed" can be the same thing.
    */
   const blocked = useMemo(() => {
-    if (game.phase !== 'placement') return NOWHERE;
+    if (game.phase !== "placement") return NOWHERE;
     const out = new Set<string>();
     for (let r = 0; r < game.size; r++) {
       for (let c = 0; c < game.size; c++) {
@@ -719,7 +706,7 @@ export default function Board({
     // than the moment the move arrives. The server's copy is what says whether:
     // nothing is ever played off a view of the board that has fallen behind.
     const alive =
-      me?.status === 'active' &&
+      me?.status === "active" &&
       !isEnded(game) &&
       // Still the square they picked, and still a square they may play on. The
       // second is not implied by the first: an empty square lined up during the
@@ -769,7 +756,7 @@ export default function Board({
     }
     if (settlingRef.current || announced.current) return;
     announced.current = true;
-    play('turn');
+    play("turn");
   }, [canPlay, settling]);
 
   const armed = premove !== null;
@@ -807,9 +794,7 @@ export default function Board({
   // and nothing that has just happened on it. Keyed by the move, so two taps on
   // the same square flash twice rather than once.
   const flashSeq =
-    moveEvent && cellKey(moveEvent.move.tap.r, moveEvent.move.tap.c) === lastCell
-      ? moveEvent.seq
-      : null;
+    moveEvent && cellKey(moveEvent.move.tap.r, moveEvent.move.tap.c) === lastCell ? moveEvent.seq : null;
 
   // Anyone with a turn still to come may line one up — including the opening,
   // where the plan is a square to start on rather than a circle to grow. Not a
@@ -817,7 +802,7 @@ export default function Board({
   // opening circle down is included too: their next turn is the first of the
   // game proper, and lining that up while the rest of the table opens is
   // exactly what `myPhase` is for.
-  const canQueue = !isEnded(game) && me?.status === 'active';
+  const canQueue = !isEnded(game) && me?.status === "active";
   const myColor = me ? boardColor(game.teams[myTeam]) : null;
 
   /**
@@ -852,16 +837,16 @@ export default function Board({
     // the swallow lives; catching them here as well would close the bubble on
     // pointerdown and leave that handler unable to tell it should swallow.
     const away = (e: PointerEvent) => {
-      if (!(e.target as Element | null)?.closest?.('.cell:not(.void)')) setTip(null);
+      if (!(e.target as Element | null)?.closest?.(".cell:not(.void)")) setTip(null);
     };
     const esc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setTip(null);
+      if (e.key === "Escape") setTip(null);
     };
-    document.addEventListener('pointerdown', away);
-    document.addEventListener('keydown', esc);
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", esc);
     return () => {
-      document.removeEventListener('pointerdown', away);
-      document.removeEventListener('keydown', esc);
+      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("keydown", esc);
     };
   }, [tipKind]);
 
@@ -878,7 +863,7 @@ export default function Board({
       // A Quake has no single square to fire from — it takes a dot off every
       // circle there is — so it is marked on the board itself rather than on a
       // cell that would be arbitrary.
-      className={`board${firing?.kind === 'quake' ? ' quaking' : ''}`}
+      className={`board${firing?.kind === "quake" ? " quaking" : ""}`}
       style={
         {
           // Not plain `1fr`, which has a hidden minimum: the square's own
@@ -888,8 +873,8 @@ export default function Board({
           // stayed at landscape's 119px and ran off the page. Same fix as
           // MiniBoard's.
           gridTemplateColumns: `repeat(${game.size}, minmax(0, 1fr))`,
-          '--size': game.size,
-          '--dot-move': `${dotMoveMs}ms`,
+          "--size": game.size,
+          "--dot-move": `${dotMoveMs}ms`,
         } as React.CSSProperties
       }
     >
@@ -910,8 +895,7 @@ export default function Board({
           // Neither played now nor lined up for later.
           const shut = blocked.has(key);
           const shutMiddle = shut && isMiddle(game.size, r, c);
-          const clickable =
-            canPlay && !settling && targetable(cell, game.phase, myTeam) && !shut;
+          const clickable = canPlay && !settling && targetable(cell, game.phase, myTeam) && !shut;
           const owner = cell.owner;
           const holder = owner != null ? game.teams[owner] : null;
           const circleColor = holder == null ? null : boardColor(holder);
@@ -921,21 +905,20 @@ export default function Board({
           // Read off the game rather than off the board on screen: what they are
           // choosing is a move for later, so it is the settled square that is
           // theirs to choose, not whatever a cascade is passing through now.
-          const premovable =
-            canQueue && !clickable && targetable(game.grid[r][c], myPhase, myTeam) && !shut;
+          const premovable = canQueue && !clickable && targetable(game.grid[r][c], myPhase, myTeam) && !shut;
           const premoved = premove?.r === r && premove?.c === c;
           // Whose it is: a team's in team mode, where a circle has no single
           // owner, and the player's otherwise — the same index there.
           const whose =
             owner == null
-              ? ''
+              ? ""
               : game.teamMode
-                ? `${holder ? colorFor(holder.color).name : 'A'} team's`
+                ? `${holder ? colorFor(holder.color).name : "A"} team's`
                 : `${game.players[owner]?.name}'s`;
           const what =
             owner == null
               ? `Empty square ${r + 1},${c + 1}`
-              : `${whose} circle with ${cell.dots} dot${cell.dots === 1 ? '' : 's'}`;
+              : `${whose} circle with ${cell.dots} dot${cell.dots === 1 ? "" : "s"}`;
           // Why a tap did nothing comes first: it is the only one of the three
           // notes that answers that.
           // The middle gets its own words. It is shut on an empty board, where
@@ -945,23 +928,21 @@ export default function Board({
           const power = owner == null ? cell.power : undefined;
           // This square's own power-up going off, right now. Quake is left out:
           // it belongs to the whole board and is marked there.
-          const fires = firing && firing.kind !== 'quake' && firing.r === r && firing.c === c;
+          const fires = firing && firing.kind !== "quake" && firing.r === r && firing.c === c;
           const notes = [
-            shutMiddle ? 'the middle square is closed' : shut ? 'too close to another player' : '',
-            power ? `${powerUpByKind(power).label} power-up` : '',
-            marked ? `${lastName} played here` : '',
-            premoved ? 'premove set' : '',
+            shutMiddle ? "the middle square is closed" : shut ? "too close to another player" : "",
+            power ? `${powerUpByKind(power).label} power-up` : "",
+            marked ? `${lastName} played here` : "",
+            premoved ? "premove set" : "",
           ]
             .filter(Boolean)
-            .join(', ');
+            .join(", ");
           return (
             <button
               key={key}
               data-kind={fires ? firing.kind : undefined}
-              className={`cell${power ? ' has-power' : ''}${shut ? ' blocked' : ''}${clickable ? ' clickable' : ''}${premovable ? ' premovable' : ''}${burst ? ' bursting' : ''}${fires ? ' firing' : ''}`}
-              style={
-                activeTint && owner === activeTeam ? { backgroundColor: activeTint } : undefined
-              }
+              className={`cell${power ? " has-power" : ""}${shut ? " blocked" : ""}${clickable ? " clickable" : ""}${premovable ? " premovable" : ""}${burst ? " bursting" : ""}${fires ? " firing" : ""}`}
+              style={activeTint && owner === activeTeam ? { backgroundColor: activeTint } : undefined}
               onClick={() => {
                 // A drop is inert during play, so it has nothing to swallow:
                 // opening, swapping and closing all happen straight off the tap.
@@ -984,12 +965,10 @@ export default function Board({
                 } else if (premovable) toggle(r, c);
               }}
               aria-label={notes ? `${what} — ${notes}` : what}
-              aria-describedby={
-                tipKind && tip && tip.r === r && tip.c === c ? 'power-tip' : undefined
-              }
+              aria-describedby={tipKind && tip && tip.r === r && tip.c === c ? "power-tip" : undefined}
             >
               {marked && lastColor && (
-                <span className="last-move" style={{ '--last': lastColor } as React.CSSProperties}>
+                <span className="last-move" style={{ "--last": lastColor } as React.CSSProperties}>
                   {flashSeq !== null && <span key={flashSeq} className="last-flash" />}
                 </span>
               )}
@@ -997,9 +976,7 @@ export default function Board({
               {/* The drop itself, drawn in its own ink rather than in anybody's
                   colour, so a marker can never be mistaken for a circle. */}
               {power && (
-                <span
-                  className={`power${dropped === key ? ' landing' : ''}${marked ? ' inside' : ''}`}
-                >
+                <span className={`power${dropped === key ? " landing" : ""}${marked ? " inside" : ""}`}>
                   <PowerUpIcon kind={power} />
                 </span>
               )}
@@ -1012,7 +989,7 @@ export default function Board({
                       backgroundColor: circleColor,
                       // Already at full size as the projectile, so its entry
                       // animation has nothing left to do.
-                      ...(justLanded ? { '--enter-circle': '1' } : null),
+                      ...(justLanded ? { "--enter-circle": "1" } : null),
                     } as React.CSSProperties
                   }
                 >
@@ -1031,8 +1008,8 @@ export default function Board({
                   around it rather than disappearing behind it. */}
               {premoved && myColor && (
                 <span
-                  className={`premove${marked ? ' inside' : ''}`}
-                  style={{ '--pre': myColor } as React.CSSProperties}
+                  className={`premove${marked ? " inside" : ""}`}
+                  style={{ "--pre": myColor } as React.CSSProperties}
                 />
               )}
 
@@ -1071,8 +1048,8 @@ export default function Board({
           // Below a drop in the top half of the board, above one in the bottom
           // half, so it never hangs off the end. Its horizontal clamp and the
           // arrow's are decided in CSS; see the stylesheet.
-          data-above={tip.r * 2 >= game.size ? '' : undefined}
-          style={{ '--tip-r': tip.r, '--tip-c': tip.c } as React.CSSProperties}
+          data-above={tip.r * 2 >= game.size ? "" : undefined}
+          style={{ "--tip-r": tip.r, "--tip-c": tip.c } as React.CSSProperties}
         >
           <span className="power-tip-head">
             <span className="power-tip-icon">

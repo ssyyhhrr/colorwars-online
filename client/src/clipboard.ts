@@ -22,15 +22,14 @@ export async function copyText(text: string): Promise<boolean> {
 
 function selectionCopy(text: string): boolean {
   const previous = document.activeElement as HTMLElement | null;
-  const field = document.createElement('textarea');
+  const field = document.createElement("textarea");
   field.value = text;
   // Readonly keeps the on-screen keyboard down on phones.
-  field.setAttribute('readonly', '');
+  field.setAttribute("readonly", "");
   // Inside the viewport but invisible: a field that is off-screen or hidden
   // cannot be selected on some mobile browsers, and it is the selection that
   // gets copied.
-  field.style.cssText =
-    'position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;opacity:0;';
+  field.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;opacity:0;";
   document.body.appendChild(field);
 
   let copied = false;
@@ -45,7 +44,7 @@ function selectionCopy(text: string): boolean {
     selection?.removeAllRanges();
     selection?.addRange(range);
     field.setSelectionRange(0, text.length);
-    copied = document.execCommand('copy');
+    copied = document.execCommand("copy");
   } catch {
     copied = false;
   }

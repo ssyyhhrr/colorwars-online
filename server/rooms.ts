@@ -1,6 +1,6 @@
-import { randomInt, randomUUID } from 'node:crypto';
-import type { Server, Socket } from 'socket.io';
-import { firstFreeColor, isColorIndex } from '../shared/colors';
+import { randomInt, randomUUID } from "node:crypto";
+import type { Server, Socket } from "socket.io";
+import { firstFreeColor, isColorIndex } from "../shared/colors";
 import {
   MAX_PLAYERS,
   MIN_PLAYERS,
@@ -11,18 +11,13 @@ import {
   restorePlayer,
   seatOf,
   teamOf,
-} from '../shared/game';
-import { timeControlById } from '../shared/timeControls';
-import { DEFAULT_SHAPE_ID, mapShapeById } from '../shared/mapShapes';
-import { POWER_UPS } from '../shared/powerups';
-import {
-  ROUND_INTERVAL_MS,
-  isRoundCount,
-  placesInRound,
-  pointsForPlace,
-} from '../shared/tournament';
-import { REVEAL_TOTAL_MS, moveShowMs } from '../shared/timing';
-import type { RoomFacts } from './preview';
+} from "../shared/game";
+import { timeControlById } from "../shared/timeControls";
+import { DEFAULT_SHAPE_ID, mapShapeById } from "../shared/mapShapes";
+import { POWER_UPS } from "../shared/powerups";
+import { ROUND_INTERVAL_MS, isRoundCount, placesInRound, pointsForPlace } from "../shared/tournament";
+import { REVEAL_TOTAL_MS, moveShowMs } from "../shared/timing";
+import type { RoomFacts } from "./preview";
 import type {
   GameStarted,
   GameState,
@@ -32,7 +27,7 @@ import type {
   TimeControl,
   TournamentStanding,
   TournamentView,
-} from '../shared/types';
+} from "../shared/types";
 
 const RECONNECT_MS = 60_000;
 /**
@@ -186,7 +181,7 @@ interface Tournament {
 interface Room {
   code: string;
   hostId: string;
-  status: 'lobby' | 'ingame';
+  status: "lobby" | "ingame";
   players: RoomPlayer[];
   game: GameState | null;
   /** Every move ever played here. Never reset, so it can't repeat a value. */
@@ -280,21 +275,21 @@ const rooms = new Map<string, Room>();
  * there is nothing here that was not already out in the open.
  */
 export function roomFacts(rawCode: unknown): RoomFacts | null {
-  const code = typeof rawCode === 'string' ? rawCode.trim().toUpperCase() : '';
+  const code = typeof rawCode === "string" ? rawCode.trim().toUpperCase() : "";
   const room = rooms.get(code);
   if (!room) return null;
   const host = room.players.find((p) => p.id === room.hostId);
   // A room in the moment between its host leaving and the badge being handed
   // on. Nobody to name, so say nothing.
   if (!host) return null;
-  return { code: room.code, hostName: host.name, started: room.status !== 'lobby' };
+  return { code: room.code, hostName: host.name, started: room.status !== "lobby" };
 }
 
-const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 function makeCode(): string {
   for (;;) {
-    let code = '';
+    let code = "";
     for (let i = 0; i < 4; i++) {
       code += CODE_CHARS[randomInt(CODE_CHARS.length)];
     }
@@ -317,7 +312,7 @@ function shuffled<T>(items: T[]): T[] {
 }
 
 function cleanName(raw: unknown, fallback: string): string {
-  const name = typeof raw === 'string' ? raw.trim().slice(0, 16) : '';
+  const name = typeof raw === "string" ? raw.trim().slice(0, 16) : "";
   return name || fallback;
 }
 
@@ -463,7 +458,7 @@ function pausesOf(room: Room): PauseInfo[] {
     const player = room.players.find((p) => p.id === playerId);
     list.push({
       playerId,
-      playerName: player?.name ?? '?',
+      playerName: player?.name ?? "?",
       remaining: Math.max(0, entry.deadline - now),
     });
   }
@@ -496,7 +491,7 @@ function heldFor(room: Room): number {
  */
 function answersProbe(holder: Socket): Promise<boolean> {
   return new Promise((resolve) => {
-    holder.timeout(SEAT_PROBE_MS).emit('room:probe', (err: Error | null) => resolve(!err));
+    holder.timeout(SEAT_PROBE_MS).emit("room:probe", (err: Error | null) => resolve(!err));
   });
 }
 
@@ -549,11 +544,11 @@ function clearDisconnects(room: Room): void {
 function rejoinRefusal(room: Room, player: RoomPlayer): string | null {
   // Whatever the room is doing. They chose to give the seat up, or the host
   // took it off them, and no later board hands it back.
-  if (player.leftForGood) return 'You are out of this game';
+  if (player.leftForGood) return "You are out of this game";
   return null;
 }
 
-function gameUpdate(room: Room, partial: Omit<GameUpdate, 'game' | 'pauses' | 'hostId'>): GameUpdate {
+function gameUpdate(room: Room, partial: Omit<GameUpdate, "game" | "pauses" | "hostId">): GameUpdate {
   settleClock(room);
   // A grace period only ever holds up a game in progress, and there is no
   // longer one — so nobody is being waited for, and the list riding out with
@@ -563,7 +558,7 @@ function gameUpdate(room: Room, partial: Omit<GameUpdate, 'game' | 'pauses' | 'h
   // `resolveAbandon` into a finished board a minute later, announcing that
   // somebody walked out of a game that was already over — very often the player
   // who had just won it.
-  if (room.game?.phase === 'ended') clearDisconnects(room);
+  if (room.game?.phase === "ended") clearDisconnects(room);
   return {
     ...partial,
     game: room.game!,
@@ -573,7 +568,7 @@ function gameUpdate(room: Room, partial: Omit<GameUpdate, 'game' | 'pauses' | 'h
 }
 
 export function registerHandlers(io: Server, socket: Socket): void {
-  const broadcastRoom = (room: Room) => io.to(room.code).emit('room:update', roomView(room));
+  const broadcastRoom = (room: Room) => io.to(room.code).emit("room:update", roomView(room));
 
   /**
    * Bank the result the first time this game is decided, and tell the room.
@@ -584,7 +579,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
    */
   function recordResult(room: Room): void {
     const game = room.game;
-    if (!game || game.phase !== 'ended' || room.resultRecorded) return;
+    if (!game || game.phase !== "ended" || room.resultRecorded) return;
     room.resultRecorded = true;
     // A round of a cup banks nothing on its own: it pays points, and the win and
     // the streak are settled once, over the whole cup.
@@ -597,9 +592,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // a team, and every member of it takes the win — one of them, in
     // free-for-all.
     const winners = new Set(
-      game.winner === null
-        ? []
-        : game.teams[game.winner].members.map((m) => game.players[m].id),
+      game.winner === null ? [] : game.teams[game.winner].members.map((m) => game.players[m].id),
     );
     for (const p of room.players) {
       if (winners.has(p.id)) {
@@ -816,7 +809,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       // cannot drift apart.
       heldFor: heldFor(room),
     };
-    io.to(room.code).emit('game:started', started);
+    io.to(room.code).emit("game:started", started);
   }
 
   /**
@@ -863,7 +856,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
    * overlay is held back until the board has finished anyway.
    */
   const broadcastGame = (room: Room, update: GameUpdate) => {
-    io.to(room.code).emit('game:update', update);
+    io.to(room.code).emit("game:update", update);
     recordResult(room);
   };
 
@@ -900,7 +893,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
      * In practice this only ever reaches spectators — the room is only torn down
      * once every seated player's socket has gone — which is exactly who needs it.
      */
-    io.to(room.code).emit('room:closed');
+    io.to(room.code).emit("room:closed");
   }
 
   /** Nobody holds the clock, and nothing is counting. */
@@ -926,9 +919,9 @@ export function registerHandlers(io: Server, socket: Socket): void {
     const game = room.game;
     const clock = game?.clock;
     if (!game || !clock) return;
-    if (game.phase === 'ended' || room.disconnects.size > 0) return;
+    if (game.phase === "ended" || room.disconnects.size > 0) return;
     const seat = game.currentTurn;
-    if (game.players[seat]?.status !== 'active') return;
+    if (game.players[seat]?.status !== "active") return;
     // The team's clock, run by whichever member is on turn.
     const team = teamOf(game, seat);
 
@@ -957,7 +950,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     if (!game?.clock || game.clock.running !== team) return;
     haltClock(room);
     game.clock.remaining[team] = 0;
-    if (game.phase === 'ended' || game.teams[team]?.status !== 'active') return;
+    if (game.phase === "ended" || game.teams[team]?.status !== "active") return;
     // Who was holding the clock when it ran out, for the table's toast.
     const seat = game.currentTurn;
     abandonTeam(game, team);
@@ -972,7 +965,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     dropAwayPlayers(room);
     reassignHost(room);
     syncClock(room);
-    broadcastGame(room, gameUpdate(room, { reason: 'timeout', abandonedPlayer: seat }));
+    broadcastGame(room, gameUpdate(room, { reason: "timeout", abandonedPlayer: seat }));
     scheduleEmptyCheck(room);
   }
 
@@ -1022,7 +1015,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
 
   function currentRoom(): Room | null {
     const code = socket.data.roomCode as string | undefined;
-    return code ? rooms.get(code) ?? null : null;
+    return code ? (rooms.get(code) ?? null) : null;
   }
 
   function currentPlayerId(): string | null {
@@ -1049,10 +1042,10 @@ export function registerHandlers(io: Server, socket: Socket): void {
     const game = room.game;
     const dropped: number[] = [];
     if (!game) return dropped;
-    while (game.phase !== 'ended') {
+    while (game.phase !== "ended") {
       const seat = game.currentTurn;
       const inSeat = game.players[seat];
-      if (!inSeat || inSeat.status !== 'active') break;
+      if (!inSeat || inSeat.status !== "active") break;
       const player = room.players.find((p) => p.id === inSeat.id);
       // Anyone inside their grace period is in `disconnects`, and the game is
       // paused for them, so they are never dropped here.
@@ -1084,7 +1077,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // back live with the turn it just skipped already spent. The same rule as a
     // second drop reaching its turn in `dropAwayPlayers`: out for this game. A
     // partner taking the turn skips nothing, so a team keeps it forgiving.
-    if (onTurn && game.phase !== 'ended' && teamOf(game, game.currentTurn) !== teamOf(game, seat)) {
+    if (onTurn && game.phase !== "ended" && teamOf(game, game.currentTurn) !== teamOf(game, seat)) {
       const player = room.players.find((p) => p.id === playerId);
       if (player) player.forfeited = true;
     }
@@ -1095,17 +1088,17 @@ export function registerHandlers(io: Server, socket: Socket): void {
     reassignHost(room);
     // Nobody was being held up any more, so whoever is on turn starts counting.
     syncClock(room);
-    broadcastGame(room, gameUpdate(room, { reason: 'abandon', abandonedPlayer: seat }));
+    broadcastGame(room, gameUpdate(room, { reason: "abandon", abandonedPlayer: seat }));
     scheduleEmptyCheck(room);
   }
 
-  socket.on('room:create', (payload, cb) => {
-    if (typeof cb !== 'function') return;
+  socket.on("room:create", (payload, cb) => {
+    if (typeof cb !== "function") return;
     releaseCurrentMembership();
     const room: Room = {
       code: makeCode(),
-      hostId: '',
-      status: 'lobby',
+      hostId: "",
+      status: "lobby",
       players: [],
       game: null,
       moves: 0,
@@ -1127,7 +1120,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     const player: RoomPlayer = {
       id: randomUUID(),
       token: randomUUID(),
-      name: cleanName(payload?.name, 'Player 1'),
+      name: cleanName(payload?.name, "Player 1"),
       socketId: socket.id,
       color: firstFreeColor([]),
       leftAtMove: null,
@@ -1146,19 +1139,19 @@ export function registerHandlers(io: Server, socket: Socket): void {
     cb({ ok: true, code: room.code, playerId: player.id, token: player.token, room: roomView(room) });
   });
 
-  socket.on('room:join', (payload, cb) => {
-    if (typeof cb !== 'function') return;
-    const code = typeof payload?.code === 'string' ? payload.code.trim().toUpperCase() : '';
+  socket.on("room:join", (payload, cb) => {
+    if (typeof cb !== "function") return;
+    const code = typeof payload?.code === "string" ? payload.code.trim().toUpperCase() : "";
     const room = rooms.get(code);
-    if (!room) return cb({ ok: false, error: 'Room not found' });
+    if (!room) return cb({ ok: false, error: "Room not found" });
     // Not a dead end any more: the client sees the flag and offers to watch.
-    if (room.status !== 'lobby') {
-      return cb({ ok: false, inProgress: true, error: 'That game has already started' });
+    if (room.status !== "lobby") {
+      return cb({ ok: false, inProgress: true, error: "That game has already started" });
     }
-    if (room.players.length >= MAX_PLAYERS) return cb({ ok: false, error: 'Room is full (8 players max)' });
+    if (room.players.length >= MAX_PLAYERS) return cb({ ok: false, error: "Room is full (8 players max)" });
     releaseCurrentMembership();
     // The seat given up may have been the last one here, taking the room with it.
-    if (rooms.get(code) !== room) return cb({ ok: false, error: 'Room not found' });
+    if (rooms.get(code) !== room) return cb({ ok: false, error: "Room not found" });
     const player: RoomPlayer = {
       id: randomUUID(),
       token: randomUUID(),
@@ -1186,11 +1179,11 @@ export function registerHandlers(io: Server, socket: Socket): void {
   // What is behind a code, without committing to anything. Lets a client
   // arriving by invite link decide between joining the lobby and watching a
   // game that is already under way.
-  socket.on('room:lookup', (payload, cb) => {
-    if (typeof cb !== 'function') return;
-    const code = typeof payload?.code === 'string' ? payload.code.trim().toUpperCase() : '';
+  socket.on("room:lookup", (payload, cb) => {
+    if (typeof cb !== "function") return;
+    const code = typeof payload?.code === "string" ? payload.code.trim().toUpperCase() : "";
     const room = rooms.get(code);
-    if (!room) return cb({ ok: false, error: 'Room not found' });
+    if (!room) return cb({ ok: false, error: "Room not found" });
     cb({ ok: true, code: room.code, status: room.status });
   });
 
@@ -1198,13 +1191,13 @@ export function registerHandlers(io: Server, socket: Socket): void {
   // channel as the players, so every update reaches them for free; they have
   // no player record, which is what keeps them out of everything else — moves,
   // hosting, pauses, and the empty-room check all go through one.
-  socket.on('room:spectate', (payload, cb) => {
-    if (typeof cb !== 'function') return;
-    const code = typeof payload?.code === 'string' ? payload.code.trim().toUpperCase() : '';
+  socket.on("room:spectate", (payload, cb) => {
+    if (typeof cb !== "function") return;
+    const code = typeof payload?.code === "string" ? payload.code.trim().toUpperCase() : "";
     const room = rooms.get(code);
-    if (!room) return cb({ ok: false, error: 'Room not found' });
-    if (room.status !== 'ingame' || !room.game) {
-      return cb({ ok: false, error: 'Nothing to watch — the game has not started' });
+    if (!room) return cb({ ok: false, error: "Room not found" });
+    if (room.status !== "ingame" || !room.game) {
+      return cb({ ok: false, error: "Nothing to watch — the game has not started" });
     }
     releaseCurrentMembership();
     socket.join(room.code);
@@ -1232,17 +1225,17 @@ export function registerHandlers(io: Server, socket: Socket): void {
     broadcastRoom(room);
   });
 
-  socket.on('room:rejoin', async (payload, cb) => {
-    if (typeof cb !== 'function') return;
-    const code = typeof payload?.code === 'string' ? payload.code.trim().toUpperCase() : '';
+  socket.on("room:rejoin", async (payload, cb) => {
+    if (typeof cb !== "function") return;
+    const code = typeof payload?.code === "string" ? payload.code.trim().toUpperCase() : "";
     const room = rooms.get(code);
     // By token, never by player id. The id is how a seat is named to everyone
     // at the table — it goes out in every room update, in every game update,
     // and in the snapshot a spectator is handed — so a seat that answers to one
     // is a seat anyone watching can take the moment its owner's phone sleeps.
-    const token = typeof payload?.token === 'string' ? payload.token : '';
+    const token = typeof payload?.token === "string" ? payload.token : "";
     const player = token ? room?.players.find((p) => p.token === token) : undefined;
-    if (!room || !player) return cb({ ok: false, error: 'Room not found' });
+    if (!room || !player) return cb({ ok: false, error: "Room not found" });
     // Before anything is touched, and in particular before the probe below has
     // emptied the chair on this claim's behalf. A refusal that has already put
     // the seat down cannot pick it up again: it returns without the broadcast,
@@ -1270,7 +1263,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
         // Somebody really is sitting there. Flagged so the client knows the
         // seat is alive and held, not lost — it must not throw away the session
         // the other tab is still using.
-        return cb({ ok: false, alreadyConnected: true, error: 'Already connected in another tab' });
+        return cb({ ok: false, alreadyConnected: true, error: "Already connected in another tab" });
       }
       // Nothing answered, so what was holding the seat is a socket and not a
       // person: this is the same client coming back on a new connection, and
@@ -1279,7 +1272,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       // Waiting on the probe is real time, and the room may not have survived
       // it — everybody else could have walked out and taken it with them.
       if (rooms.get(code) !== room || !room.players.includes(player)) {
-        return cb({ ok: false, error: 'Room not found' });
+        return cb({ ok: false, error: "Room not found" });
       }
       // The seat may also have changed hands while this was asking after it —
       // two tabs reconnecting together both find it held and both go and knock.
@@ -1299,7 +1292,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       // first is a socket id, not a null, so a second claimant still finds the
       // seat occupied and is still refused.
       if (player.socketId !== null && player.socketId !== heldBy) {
-        return cb({ ok: false, alreadyConnected: true, error: 'Already connected in another tab' });
+        return cb({ ok: false, alreadyConnected: true, error: "Already connected in another tab" });
       }
       // And the connection that asked may have gone in that time too — the
       // phone that dropped once drops again, the tab is closed, the refresh is
@@ -1366,7 +1359,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       // and the next departure stamps it with the current move — so a refresh,
       // a second rejoin or a second tab taking the seat would find it
       // "unmoved" and hand it back to life several moves late.
-      if (seat >= 0 && !restored && room.game.players[seat].status === 'abandoned') {
+      if (seat >= 0 && !restored && room.game.players[seat].status === "abandoned") {
         player.forfeited = true;
       }
       // Play is about to resume. If the turn is sitting on somebody else who
@@ -1381,7 +1374,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     syncClock(room);
     broadcastRoom(room);
     if (room.game) {
-      broadcastGame(room, gameUpdate(room, { reason: 'resume' }));
+      broadcastGame(room, gameUpdate(room, { reason: "resume" }));
     }
     cb({
       ok: true,
@@ -1403,16 +1396,16 @@ export function registerHandlers(io: Server, socket: Socket): void {
   // is how every circle on the board is read, so changing one would rewrite the
   // history of the game underneath everybody. In team mode picking a colour is
   // joining that team, so somebody else holding it is the point, not a clash.
-  socket.on('room:color', (payload, cb) => {
-    const reply = typeof cb === 'function' ? cb : () => {};
+  socket.on("room:color", (payload, cb) => {
+    const reply = typeof cb === "function" ? cb : () => {};
     const room = currentRoom();
     const playerId = currentPlayerId();
-    if (!room || !playerId) return reply({ ok: false, error: 'Not in a room' });
-    if (room.status !== 'lobby') return reply({ ok: false, error: 'The game has already started' });
+    if (!room || !playerId) return reply({ ok: false, error: "Not in a room" });
+    if (room.status !== "lobby") return reply({ ok: false, error: "The game has already started" });
     const player = room.players.find((p) => p.id === playerId);
-    if (!player) return reply({ ok: false, error: 'Not in a room' });
+    if (!player) return reply({ ok: false, error: "Not in a room" });
     const color = payload?.color;
-    if (!isColorIndex(color)) return reply({ ok: false, error: 'No such colour' });
+    if (!isColorIndex(color)) return reply({ ok: false, error: "No such colour" });
     if (player.color === color) return reply({ ok: true });
     // Decided here rather than by the client's view of the lobby, which may be
     // a moment out of date — two people reaching for the same colour at once
@@ -1428,15 +1421,16 @@ export function registerHandlers(io: Server, socket: Socket): void {
 
   // The host setting the clock. Lobby only, like the colours: mid-game it would
   // rewrite a game already half played under one set of rules.
-  socket.on('room:timeControl', (payload, cb) => {
-    const reply = typeof cb === 'function' ? cb : () => {};
+  socket.on("room:timeControl", (payload, cb) => {
+    const reply = typeof cb === "function" ? cb : () => {};
     const room = currentRoom();
-    if (!room) return reply({ ok: false, error: 'Not in a room' });
-    if (currentPlayerId() !== room.hostId) return reply({ ok: false, error: 'Only the host can set the clock' });
-    if (room.status !== 'lobby') return reply({ ok: false, error: 'The game has already started' });
+    if (!room) return reply({ ok: false, error: "Not in a room" });
+    if (currentPlayerId() !== room.hostId)
+      return reply({ ok: false, error: "Only the host can set the clock" });
+    if (room.status !== "lobby") return reply({ ok: false, error: "The game has already started" });
     const id = payload?.id ?? null;
     const control = id === null ? null : timeControlById(id);
-    if (id !== null && !control) return reply({ ok: false, error: 'No such time control' });
+    if (id !== null && !control) return reply({ ok: false, error: "No such time control" });
     room.timeControl = control;
     broadcastRoom(room);
     reply({ ok: true });
@@ -1446,14 +1440,15 @@ export function registerHandlers(io: Server, socket: Socket): void {
   // recutting the board mid-game would rewrite one already half played. Unlike
   // the clock there is no null here — every board has a shape, and the square
   // one is a choice rather than the absence of one.
-  socket.on('room:mapShape', (payload, cb) => {
-    const reply = typeof cb === 'function' ? cb : () => {};
+  socket.on("room:mapShape", (payload, cb) => {
+    const reply = typeof cb === "function" ? cb : () => {};
     const room = currentRoom();
-    if (!room) return reply({ ok: false, error: 'Not in a room' });
-    if (currentPlayerId() !== room.hostId) return reply({ ok: false, error: 'Only the host can set the map' });
-    if (room.status !== 'lobby') return reply({ ok: false, error: 'The game has already started' });
+    if (!room) return reply({ ok: false, error: "Not in a room" });
+    if (currentPlayerId() !== room.hostId)
+      return reply({ ok: false, error: "Only the host can set the map" });
+    if (room.status !== "lobby") return reply({ ok: false, error: "The game has already started" });
     const shape = mapShapeById(payload?.id);
-    if (!shape) return reply({ ok: false, error: 'No such map shape' });
+    if (!shape) return reply({ ok: false, error: "No such map shape" });
     room.mapShapeId = shape.id;
     broadcastRoom(room);
     reply({ ok: true });
@@ -1462,14 +1457,14 @@ export function registerHandlers(io: Server, socket: Socket): void {
   // The host turning chaos mode on or off. Lobby only, like the clock and the
   // map: switching it mid-game would change the rules of a game already half
   // played under the other set.
-  socket.on('room:chaos', (payload, cb) => {
-    const reply = typeof cb === 'function' ? cb : () => {};
+  socket.on("room:chaos", (payload, cb) => {
+    const reply = typeof cb === "function" ? cb : () => {};
     const room = currentRoom();
-    if (!room) return reply({ ok: false, error: 'Not in a room' });
+    if (!room) return reply({ ok: false, error: "Not in a room" });
     if (currentPlayerId() !== room.hostId) {
-      return reply({ ok: false, error: 'Only the host can set chaos mode' });
+      return reply({ ok: false, error: "Only the host can set chaos mode" });
     }
-    if (room.status !== 'lobby') return reply({ ok: false, error: 'The game has already started' });
+    if (room.status !== "lobby") return reply({ ok: false, error: "The game has already started" });
     room.chaos = payload?.on === true;
     broadcastRoom(room);
     reply({ ok: true });
@@ -1481,14 +1476,14 @@ export function registerHandlers(io: Server, socket: Socket): void {
   // until they choose to share one. Turning it off has to undo any sharing,
   // since free-for-all is one colour per player: the earliest to join keeps a
   // shared colour, and everybody else on it is handed the first free one.
-  socket.on('room:teams', (payload, cb) => {
-    const reply = typeof cb === 'function' ? cb : () => {};
+  socket.on("room:teams", (payload, cb) => {
+    const reply = typeof cb === "function" ? cb : () => {};
     const room = currentRoom();
-    if (!room) return reply({ ok: false, error: 'Not in a room' });
+    if (!room) return reply({ ok: false, error: "Not in a room" });
     if (currentPlayerId() !== room.hostId) {
-      return reply({ ok: false, error: 'Only the host can set teams' });
+      return reply({ ok: false, error: "Only the host can set teams" });
     }
-    if (room.status !== 'lobby') return reply({ ok: false, error: 'The game has already started' });
+    if (room.status !== "lobby") return reply({ ok: false, error: "The game has already started" });
     room.teamMode = payload?.on === true;
     if (!room.teamMode) {
       // Join order, so the earliest joiner of each colour is met first and
@@ -1511,39 +1506,39 @@ export function registerHandlers(io: Server, socket: Socket): void {
   // The host setting the cup length. Lobby only, like the clock and the map:
   // turning a game already under way into a round of something would rewrite
   // what everybody sat down to play.
-  socket.on('room:tournament', (payload, cb) => {
-    const reply = typeof cb === 'function' ? cb : () => {};
+  socket.on("room:tournament", (payload, cb) => {
+    const reply = typeof cb === "function" ? cb : () => {};
     const room = currentRoom();
-    if (!room) return reply({ ok: false, error: 'Not in a room' });
+    if (!room) return reply({ ok: false, error: "Not in a room" });
     if (currentPlayerId() !== room.hostId) {
-      return reply({ ok: false, error: 'Only the host can set the tournament' });
+      return reply({ ok: false, error: "Only the host can set the tournament" });
     }
-    if (room.status !== 'lobby') return reply({ ok: false, error: 'The game has already started' });
+    if (room.status !== "lobby") return reply({ ok: false, error: "The game has already started" });
     const rounds = payload?.rounds ?? null;
     if (rounds !== null && !isRoundCount(rounds)) {
-      return reply({ ok: false, error: 'No such tournament length' });
+      return reply({ ok: false, error: "No such tournament length" });
     }
     room.tournamentRounds = rounds;
     broadcastRoom(room);
     reply({ ok: true });
   });
 
-  socket.on('game:start', (cb) => {
+  socket.on("game:start", (cb) => {
     const room = currentRoom();
-    const reply = typeof cb === 'function' ? cb : () => {};
-    if (!room) return reply({ ok: false, error: 'Not in a room' });
-    if (currentPlayerId() !== room.hostId) return reply({ ok: false, error: 'Only the host can start' });
-    if (room.status !== 'lobby') return reply({ ok: false, error: 'Game already started' });
+    const reply = typeof cb === "function" ? cb : () => {};
+    if (!room) return reply({ ok: false, error: "Not in a room" });
+    if (currentPlayerId() !== room.hostId) return reply({ ok: false, error: "Only the host can start" });
+    if (room.status !== "lobby") return reply({ ok: false, error: "Game already started" });
     // No seat can be under a hold here: only the host's is ever held, only the
     // host can start, and their hold is let go the moment they are back. So
     // everyone dealt in is present, and no turn can land on an empty chair.
-    if (room.players.length < MIN_PLAYERS) return reply({ ok: false, error: 'Need at least 2 players' });
+    if (room.players.length < MIN_PLAYERS) return reply({ ok: false, error: "Need at least 2 players" });
     // A colour is a team, so one colour is one side with nobody to play. Every
     // colour distinct is simply free-for-all.
     if (room.teamMode) {
       const sizes = new Map<number, number>();
       for (const p of room.players) sizes.set(p.color, (sizes.get(p.color) ?? 0) + 1);
-      if (sizes.size < 2) return reply({ ok: false, error: 'Pick at least two teams' });
+      if (sizes.size < 2) return reply({ ok: false, error: "Pick at least two teams" });
       // Only even splits. Every team places as many openings as the biggest one
       // has members, so an uneven split asks for more openings than there are
       // players — a 4v1v1v1v1 wants twenty — and the largest board cannot space
@@ -1551,10 +1546,10 @@ export function registerHandlers(io: Server, socket: Socket): void {
       // square left and stop there. Even teams place exactly one opening per
       // player, as free-for-all does, and that always fits.
       if (new Set(sizes.values()).size > 1) {
-        return reply({ ok: false, error: 'Teams must be the same size' });
+        return reply({ ok: false, error: "Teams must be the same size" });
       }
     }
-    room.status = 'ingame';
+    room.status = "ingame";
     // A cup, if the host asked for one. Everybody in the room at the moment the
     // first board is dealt is an entrant, and nobody joins one part way through.
     // Deliberately not `wins` or `streak`: those are the things that carry
@@ -1594,24 +1589,24 @@ export function registerHandlers(io: Server, socket: Socket): void {
    * actually counting down: this is a way of cutting that short, not a second
    * way of dealing a board.
    */
-  socket.on('game:nextRound', (cb) => {
-    const reply = typeof cb === 'function' ? cb : () => {};
+  socket.on("game:nextRound", (cb) => {
+    const reply = typeof cb === "function" ? cb : () => {};
     const room = currentRoom();
-    if (!room) return reply({ ok: false, error: 'Not in a room' });
+    if (!room) return reply({ ok: false, error: "Not in a room" });
     if (currentPlayerId() !== room.hostId) {
-      return reply({ ok: false, error: 'Only the host can start the next round' });
+      return reply({ ok: false, error: "Only the host can start the next round" });
     }
-    if (!room.tournament?.timer) return reply({ ok: false, error: 'No round is waiting' });
+    if (!room.tournament?.timer) return reply({ ok: false, error: "No round is waiting" });
     nextRound(room);
     reply({ ok: true });
   });
 
-  socket.on('game:move', (payload, cb) => {
-    const reply = typeof cb === 'function' ? cb : () => {};
+  socket.on("game:move", (payload, cb) => {
+    const reply = typeof cb === "function" ? cb : () => {};
     const room = currentRoom();
     const playerId = currentPlayerId();
-    if (!room || !room.game || !playerId) return reply({ ok: false, error: 'Not in a game' });
-    if (room.disconnects.size > 0) return reply({ ok: false, error: 'Game is paused' });
+    if (!room || !room.game || !playerId) return reply({ ok: false, error: "Not in a game" });
+    if (room.disconnects.size > 0) return reply({ ok: false, error: "Game is paused" });
     // Nothing may be played onto a board that is still showing something —
     // the draw for who opens, or the move before this one crossing it. Their
     // own board already refuses, so a well-behaved client never arrives here
@@ -1620,12 +1615,12 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // convention is what stops a modified client rushing the table, cutting
     // everybody else's animation short from under them.
     if (Date.now() < room.clockHeldUntil) {
-      return reply({ ok: false, error: 'The board is still busy' });
+      return reply({ ok: false, error: "The board is still busy" });
     }
     const seat = seatOf(room.game, playerId);
     const r = Number(payload?.r);
     const c = Number(payload?.c);
-    if (!Number.isInteger(r) || !Number.isInteger(c)) return reply({ ok: false, error: 'Bad move' });
+    if (!Number.isInteger(r) || !Number.isInteger(c)) return reply({ ok: false, error: "Bad move" });
     // Their thinking time comes off before the move lands, so it is charged
     // against when they played rather than when the rest of this finished.
     settleClock(room);
@@ -1664,15 +1659,12 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // locked out of those beats exactly as it is out of the cascade.
     const shown = outcome.steps!;
     const waves = shown.filter((s) => !s.effect).length;
-    room.clockHeldUntil = Math.max(
-      room.clockHeldUntil,
-      Date.now() + moveShowMs(waves, shown.length - waves),
-    );
+    room.clockHeldUntil = Math.max(room.clockHeldUntil, Date.now() + moveShowMs(waves, shown.length - waves));
     syncClock(room);
     broadcastGame(
       room,
       gameUpdate(room, {
-        reason: 'move',
+        reason: "move",
         move: {
           playerIndex: seat,
           tap: outcome.tap!,
@@ -1688,14 +1680,14 @@ export function registerHandlers(io: Server, socket: Socket): void {
     reply({ ok: true });
   });
 
-  socket.on('room:kick', (payload) => {
+  socket.on("room:kick", (payload) => {
     const room = currentRoom();
     if (!room || currentPlayerId() !== room.hostId) return;
     const target = room.players.find((p) => p.id === payload?.playerId);
     if (!target || target.id === room.hostId) return;
-    if (room.status === 'lobby') {
+    if (room.status === "lobby") {
       if (target.socketId) {
-        io.to(target.socketId).emit('room:kicked');
+        io.to(target.socketId).emit("room:kicked");
         io.sockets.sockets.get(target.socketId)?.leave(room.code);
       }
       // Works on a seat still being held for someone too — that is the host's
@@ -1740,7 +1732,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // they get back there.
     clearRoundTimer(room);
     room.tournament = null;
-    room.status = 'lobby';
+    room.status = "lobby";
     room.game = null;
     room.clockHeldUntil = 0;
     room.players = room.players.filter((p) => p.socketId !== null);
@@ -1748,10 +1740,10 @@ export function registerHandlers(io: Server, socket: Socket): void {
     broadcastRoom(room);
   }
 
-  socket.on('game:playAgain', () => {
+  socket.on("game:playAgain", () => {
     const room = currentRoom();
     if (!room || currentPlayerId() !== room.hostId) return;
-    if (room.status !== 'ingame' || !room.game || room.game.phase !== 'ended') return;
+    if (room.status !== "ingame" || !room.game || room.game.phase !== "ended") return;
     // Mid-cup this is the button between two rounds, and it must not be a way
     // out of a cup somebody is losing. Only the final card offers it.
     if (room.tournament && !room.tournament.finished) return;
@@ -1767,33 +1759,33 @@ export function registerHandlers(io: Server, socket: Socket): void {
    * never repeat a value, and the placement taps that raised it are gone along
    * with everybody's `leftAtMove`, filtered out with the players holding it.
    */
-  socket.on('game:abort', (cb) => {
-    const reply = typeof cb === 'function' ? cb : () => {};
+  socket.on("game:abort", (cb) => {
+    const reply = typeof cb === "function" ? cb : () => {};
     const room = currentRoom();
-    if (!room) return reply({ ok: false, error: 'Not in a room' });
+    if (!room) return reply({ ok: false, error: "Not in a room" });
     if (currentPlayerId() !== room.hostId) {
-      return reply({ ok: false, error: 'Only the host can abort' });
+      return reply({ ok: false, error: "Only the host can abort" });
     }
-    if (room.status !== 'ingame' || !room.game || room.game.phase !== 'placement') {
-      return reply({ ok: false, error: 'The game is already under way' });
+    if (room.status !== "ingame" || !room.game || room.game.phase !== "placement") {
+      return reply({ ok: false, error: "The game is already under way" });
     }
     // A cup is callable off only while its first round's openings are going
     // down. After that there are results on the table, and pulling it out from
     // under everybody would be a way to wipe a cup you are losing.
     if (room.tournament && room.tournament.round !== 1) {
-      return reply({ ok: false, error: 'The tournament is already under way' });
+      return reply({ ok: false, error: "The tournament is already under way" });
     }
     // Before the room update, so the toast is already up as the lobby appears.
     // Not to the host: they know what they just did. Broadcast rather than sent
     // seat by seat, so it reaches the watchers too — their board vanishes for
     // the same reason and wants the same explanation.
-    socket.broadcast.to(room.code).emit('room:aborted');
+    socket.broadcast.to(room.code).emit("room:aborted");
     returnToLobby(room);
     reply({ ok: true });
   });
 
-  socket.on('room:leave', () => handleDeparture(true));
-  socket.on('disconnect', () => handleDeparture(false));
+  socket.on("room:leave", () => handleDeparture(true));
+  socket.on("disconnect", () => handleDeparture(false));
 
   function handleDeparture(explicit: boolean): void {
     const room = currentRoom();
@@ -1817,7 +1809,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     player.leftAtMove = room.moves;
     if (explicit) socket.leave(room.code);
 
-    if (room.status === 'lobby') {
+    if (room.status === "lobby") {
       // A host who simply went away has most likely refreshed the page, and
       // the room goes with them — so their seat waits a minute rather than the
       // room closing in the second they are gone. Anybody else is just gone:
@@ -1850,7 +1842,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
 
     const game = room.game!;
     const seat = seatOf(game, playerId);
-    const inPlay = seat >= 0 && game.players[seat].status === 'active' && game.phase !== 'ended';
+    const inPlay = seat >= 0 && game.players[seat].status === "active" && game.phase !== "ended";
 
     if (inPlay && explicit) {
       // Leaving on purpose: no grace period, circles go grey immediately, and
@@ -1867,7 +1859,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       dropAwayPlayers(room);
       reassignHost(room);
       syncClock(room);
-      broadcastGame(room, gameUpdate(room, { reason: 'abandon', abandonedPlayer: seat }));
+      broadcastGame(room, gameUpdate(room, { reason: "abandon", abandonedPlayer: seat }));
     } else if (inPlay && !player.paused) {
       // First drop of the game: hold everything and give them 60s to come back.
       player.paused = true;
@@ -1877,7 +1869,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       // Nobody may move while the game is held up, so nobody's time runs. The
       // player on turn is not to be charged for someone else's connection.
       haltClock(room);
-      broadcastGame(room, gameUpdate(room, { reason: 'pause' }));
+      broadcastGame(room, gameUpdate(room, { reason: "pause" }));
     } else if (inPlay) {
       // They have already had their pause. Nobody waits this time: play carries
       // on around them, and they only lose their circles once the turn reaches
@@ -1886,7 +1878,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       reassignHost(room);
       syncClock(room);
       if (dropped.length) {
-        broadcastGame(room, gameUpdate(room, { reason: 'abandon', abandonedPlayer: dropped[0] }));
+        broadcastGame(room, gameUpdate(room, { reason: "abandon", abandonedPlayer: dropped[0] }));
       }
     } else {
       reassignHost(room);

@@ -8,9 +8,9 @@ import type {
   GameState,
   GameTeam,
   Phase,
-} from './types';
-import { DEFAULT_SHAPE_ID, isPlayable, mapShapeById, playableMask } from './mapShapes';
-import { POWER_UP_WEIGHT_TOTAL, type PowerUpKind, drawPowerUp } from './powerups';
+} from "./types";
+import { DEFAULT_SHAPE_ID, isPlayable, mapShapeById, playableMask } from "./mapShapes";
+import { POWER_UP_WEIGHT_TOTAL, type PowerUpKind, drawPowerUp } from "./powerups";
 
 export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 8;
@@ -43,7 +43,7 @@ export function gridSizeFor(playerCount: number, shapeId: string = DEFAULT_SHAPE
   // The diamond keeps only half the squares of the board it sits on, so it is
   // dealt the next board up throughout — clamped, since there is no board above
   // eleven.
-  if (shapeId === 'diamond') rung = Math.min(rung + 1, SIZE_LADDER.length - 1);
+  if (shapeId === "diamond") rung = Math.min(rung + 1, SIZE_LADDER.length - 1);
   const shape = mapShapeById(shapeId);
   return Math.max(SIZE_LADDER[rung], shape?.minSize ?? SIZE_LADDER[0]);
 }
@@ -100,34 +100,30 @@ export function createGame(
     ),
     // Colours come from the lobby and are fixed for the game: shuffling seats
     // must not shuffle who is which colour.
-    players: players.map(
-      (p, i): GamePlayer => ({
-        id: p.id,
-        name: p.name,
-        status: 'active',
-        hasPlaced: false,
-        hasMoved: false,
-        color: p.color,
-        team: teamOfSeat[i],
-      }),
-    ),
+    players: players.map((p, i): GamePlayer => ({
+      id: p.id,
+      name: p.name,
+      status: "active",
+      hasPlaced: false,
+      hasMoved: false,
+      color: p.color,
+      team: teamOfSeat[i],
+    })),
     // A team's colour is its members' colour — they all picked it to be on it.
     // The first team has already taken its first turn, so its rotation starts
     // one member along.
-    teams: groups.map(
-      (members, t): GameTeam => ({
-        color: players[members[0]]?.color ?? 0,
-        members: [...members],
-        next: t === 0 ? 1 % Math.max(1, members.length) : 0,
-        placed: 0,
-        status: 'active',
-      }),
-    ),
+    teams: groups.map((members, t): GameTeam => ({
+      color: players[members[0]]?.color ?? 0,
+      members: [...members],
+      next: t === 0 ? 1 % Math.max(1, members.length) : 0,
+      placed: 0,
+      status: "active",
+    })),
     teamMode: opts.teamMode ?? false,
     // The first team's first member opens. The order itself is the draw, so the
     // chips row reads left to right as the order of play — first name first.
     currentTurn: opener,
-    phase: 'placement',
+    phase: "placement",
     winner: null,
     // Untimed unless the room hands it a clock: the game rules know nothing
     // about time, they only carry it from seat to seat.
@@ -145,7 +141,7 @@ export function createGame(
 
 /** Mutation-safe phase check (TS can't see that helper calls may end the game). */
 export function isEnded(state: GameState): boolean {
-  return state.phase === 'ended';
+  return state.phase === "ended";
 }
 
 /**
@@ -179,7 +175,7 @@ function takeTurn(state: GameState, t: number): boolean {
   for (let i = 0; i < n; i++) {
     const at = (team.next + i) % n;
     const seat = team.members[at];
-    if (state.players[seat]?.status === 'active') {
+    if (state.players[seat]?.status === "active") {
       state.currentTurn = seat;
       team.next = (at + 1) % n;
       return true;
@@ -195,7 +191,7 @@ function takeTurn(state: GameState, t: number): boolean {
  * opening: their next turn is the first of the game proper.
  */
 export function nextTurnPhase(state: GameState, seat: number): Phase {
-  if (state.phase !== 'placement' || seat === state.currentTurn) return state.phase;
+  if (state.phase !== "placement" || seat === state.currentTurn) return state.phase;
   const t = teamOf(state, seat);
   const team = state.teams[t];
   if (!team) return state.phase;
@@ -208,11 +204,11 @@ export function nextTurnPhase(state: GameState, seat: number): Phase {
   let k = 0;
   for (let i = 0; i < n; i++) {
     const m = team.members[(team.next + i) % n];
-    if (state.players[m]?.status !== 'active') continue;
-    if (m === seat) return k < left ? 'placement' : 'playing';
+    if (state.players[m]?.status !== "active") continue;
+    if (m === seat) return k < left ? "placement" : "playing";
     k++;
   }
-  return 'playing';
+  return "playing";
 }
 
 export interface MoveOutcome {
@@ -378,31 +374,31 @@ export function applyMove(
   c: number,
   deps?: MoveDeps,
 ): MoveOutcome {
-  if (state.phase === 'ended') return { ok: false, error: 'The game is over' };
-  if (playerIndex !== state.currentTurn) return { ok: false, error: 'Not your turn' };
+  if (state.phase === "ended") return { ok: false, error: "The game is over" };
+  if (playerIndex !== state.currentTurn) return { ok: false, error: "Not your turn" };
   const player = state.players[playerIndex];
-  if (!player || player.status !== 'active') return { ok: false, error: 'You are not in the game' };
+  if (!player || player.status !== "active") return { ok: false, error: "You are not in the game" };
   if (r < 0 || c < 0 || r >= state.size || c >= state.size) {
-    return { ok: false, error: 'Out of bounds' };
+    return { ok: false, error: "Out of bounds" };
   }
   // On the grid but off the map. Worded like the middle's own refusal rather
   // than the proximity one: a hole is not close to anything, it is simply not
   // part of this board.
   if (!isPlayable(state.shapeId, state.size, r, c)) {
-    return { ok: false, error: 'That square is not part of this map' };
+    return { ok: false, error: "That square is not part of this map" };
   }
   const cell = state.grid[r][c];
 
-  if (state.phase === 'placement') {
-    if (cell.owner !== null) return { ok: false, error: 'Pick an empty square' };
+  if (state.phase === "placement") {
+    if (cell.owner !== null) return { ok: false, error: "Pick an empty square" };
     // Split from the proximity refusal below: "too close to another player" is
     // untrue and confusing on an empty board, which is exactly where the middle
     // is most often reached for.
     if (isMiddle(state.size, r, c)) {
-      return { ok: false, error: 'The middle square is closed' };
+      return { ok: false, error: "The middle square is closed" };
     }
     if (placementBlocked(state, r, c)) {
-      return { ok: false, error: 'Too close to another player' };
+      return { ok: false, error: "Too close to another player" };
     }
     cell.owner = player.team;
     cell.dots = 3;
@@ -420,7 +416,7 @@ export function applyMove(
   if (cell.owner !== team) {
     return {
       ok: false,
-      error: state.teamMode ? "Tap one of your team's circles" : 'Tap one of your own circles',
+      error: state.teamMode ? "Tap one of your team's circles" : "Tap one of your own circles",
     };
   }
 
@@ -429,9 +425,7 @@ export function applyMove(
   // different answer a few lines down. All by team: it is sides that are ahead
   // or behind, not seats.
   const countsBefore = cellCounts(state);
-  const activeBefore = state.teams
-    .map((_, i) => i)
-    .filter((i) => state.teams[i].status === 'active');
+  const activeBefore = state.teams.map((_, i) => i).filter((i) => state.teams[i].status === "active");
   const everyoneMoved = activeBefore.every((t) =>
     state.teams[t].members.some((m) => state.players[m].hasMoved),
   );
@@ -459,7 +453,7 @@ export function applyMove(
   const run = double < 0 ? 0 : steps.slice(double).filter((s) => !s.effect).length;
   if (double >= 0 && run >= 3) {
     for (let i = double; i < steps.length; i++) {
-      if (!steps[i].effect) callouts.push({ seat: playerIndex, kind: 'bang', step: i });
+      if (!steps[i].effect) callouts.push({ seat: playerIndex, kind: "bang", step: i });
     }
   }
 
@@ -488,11 +482,11 @@ export function applyMove(
     takenBack >= COMEBACK_GAIN_FLOOR;
 
   if (letBackIn) {
-    callouts.push({ seat: playerIndex, kind: 'let-back-in', step: null });
+    callouts.push({ seat: playerIndex, kind: "let-back-in", step: null });
   } else if (double >= 0 && !isEnded(state)) {
     // Second to the comeback, never alongside it: one says they failed and the
     // other says they are back, and both at once reads as neither.
-    callouts.push({ seat: playerIndex, kind: 'not-enough', step: null });
+    callouts.push({ seat: playerIndex, kind: "not-enough", step: null });
   }
 
   // The lap runs down at the end of a move, whatever the move did. Skipped once
@@ -671,8 +665,7 @@ function applyEffect(
 ): ExplosionStep {
   const touched = new Map<string, CellUpdate>();
   const note = noteInto(state, touched);
-  const on = (r: number, c: number) =>
-    r >= 0 && c >= 0 && r < state.size && c < state.size && playable[r][c];
+  const on = (r: number, c: number) => r >= 0 && c >= 0 && r < state.size && c < state.size && playable[r][c];
   /** Queue a burst for the wave after this one, or bump one already queued. */
   const queue = (r: number, c: number) => {
     const at = next.get(key(r, c));
@@ -694,7 +687,7 @@ function applyEffect(
 
   const { r, c, kind } = hit;
   switch (kind) {
-    case 'overload': {
+    case "overload": {
       // Straight to four and queued to burst. It may already be queued — the
       // deliveries that collected this drop can themselves have carried the
       // square past four — in which case it goes off once more than it would
@@ -706,7 +699,7 @@ function applyEffect(
       queue(r, c);
       break;
     }
-    case 'shockwave': {
+    case "shockwave": {
       for (const [dr, dc] of DIAGONALS) {
         const nr = r + dr;
         const nc = c + dc;
@@ -720,7 +713,7 @@ function applyEffect(
       }
       break;
     }
-    case 'mutiny': {
+    case "mutiny": {
       // The biggest enemy circle anywhere, ties drawn rather than settled by
       // whichever the scan met first. Written defensively for a board with no
       // enemy circle on it, though there is always one: `opponentCellsRemain`
@@ -747,7 +740,7 @@ function applyEffect(
       }
       break;
     }
-    case 'wildfire': {
+    case "wildfire": {
       // The exact complement of Overload: empty ground only, one dot each, so
       // nothing it plants can ever reach four and it never touches `next`.
       for (const [dr, dc] of DIRS) {
@@ -763,7 +756,7 @@ function applyEffect(
       }
       break;
     }
-    case 'crater': {
+    case "crater": {
       // Material leaves the board rather than changing hands, which is what
       // keeps it from inflating whoever is already ahead.
       const wipe = (wr: number, wc: number) => {
@@ -779,7 +772,7 @@ function applyEffect(
       for (const [dr, dc] of DIRS) wipe(r + dr, c + dc);
       break;
     }
-    case 'quake': {
+    case "quake": {
       // Drops are untouched: they only ever sit on empty squares, and this
       // reads owners only.
       for (let rr = 0; rr < state.size; rr++) {
@@ -813,7 +806,7 @@ function applyEffect(
  * are on it.
  */
 function activeCount(state: GameState): number {
-  return state.teams.filter((t) => t.status === 'active').length;
+  return state.teams.filter((t) => t.status === "active").length;
 }
 
 /**
@@ -825,7 +818,7 @@ function activeCount(state: GameState): number {
  * `advancePlacement` runs `checkWinner` a line before this.
  */
 function scheduleDrop(state: GameState, deps?: MoveDeps): void {
-  if (!state.chaos || state.phase !== 'playing' || isEnded(state)) return;
+  if (!state.chaos || state.phase !== "playing" || isEnded(state)) return;
   const every = deps?.chaos?.every;
   if (every) {
     state.chaos.nextDropIn = every;
@@ -904,14 +897,14 @@ function advancePlacement(state: GameState, deps?: MoveDeps): void {
   for (let i = 1; i <= n; i++) {
     const t = (from + i) % n;
     const team = state.teams[t];
-    if (team.status === 'active' && team.placed < quota && takeTurn(state, t)) return;
+    if (team.status === "active" && team.placed < quota && takeTurn(state, t)) return;
   }
-  state.phase = 'playing';
+  state.phase = "playing";
   // Only reachable when a whole team walked out during placement, but it is a
   // real path out of the game and must not leave a team with no finishing place.
   const out: number[] = [];
   state.teams.forEach((team, t) => {
-    if (team.status === 'active' && team.placed === 0) {
+    if (team.status === "active" && team.placed === 0) {
       eliminateTeam(state, t);
       out.push(t);
     }
@@ -932,21 +925,21 @@ function advancePlacement(state: GameState, deps?: MoveDeps): void {
  * the next seat round the table.
  */
 export function advanceTurn(state: GameState): void {
-  if (state.phase === 'ended') return;
+  if (state.phase === "ended") return;
   const n = state.teams.length;
   const from = Math.max(0, teamOf(state, state.currentTurn));
   for (let i = 1; i <= n; i++) {
     const t = (from + i) % n;
-    if (state.teams[t].status === 'active' && takeTurn(state, t)) return;
+    if (state.teams[t].status === "active" && takeTurn(state, t)) return;
   }
 }
 
 /** A team knocked off the board: it and everyone still playing for it are out. */
 function eliminateTeam(state: GameState, t: number): void {
   const team = state.teams[t];
-  team.status = 'eliminated';
+  team.status = "eliminated";
   for (const m of team.members) {
-    if (state.players[m].status === 'active') state.players[m].status = 'eliminated';
+    if (state.players[m].status === "active") state.players[m].status = "eliminated";
   }
 }
 
@@ -972,12 +965,12 @@ export function cellCounts(state: GameState): number[] {
 }
 
 export function updateEliminations(state: GameState): void {
-  if (state.phase === 'playing') {
+  if (state.phase === "playing") {
     const counts = cellCounts(state);
     const out: number[] = [];
     // A team is out when its colour is off the board — not a member, a team.
     state.teams.forEach((team, t) => {
-      if (team.status === 'active' && team.placed > 0 && counts[t] === 0) {
+      if (team.status === "active" && team.placed > 0 && counts[t] === 0) {
         eliminateTeam(state, t);
         out.push(t);
       }
@@ -990,20 +983,20 @@ export function updateEliminations(state: GameState): void {
 }
 
 function checkWinner(state: GameState): void {
-  if (state.phase === 'ended') return;
+  if (state.phase === "ended") return;
   const activeTeams: number[] = [];
   state.teams.forEach((team, t) => {
-    if (team.status === 'active') activeTeams.push(t);
+    if (team.status === "active") activeTeams.push(t);
   });
   if (activeTeams.length <= 1) {
-    state.phase = 'ended';
+    state.phase = "ended";
     state.winner = activeTeams.length === 1 ? activeTeams[0] : null;
   }
 }
 
 /** The turn moves on past a team that has just gone out, as the phase does it. */
 function passTurn(state: GameState): void {
-  if (state.phase === 'placement') advancePlacement(state);
+  if (state.phase === "placement") advancePlacement(state);
   else advanceTurn(state);
 }
 
@@ -1015,18 +1008,18 @@ function passTurn(state: GameState): void {
  */
 export function abandonPlayer(state: GameState, playerIndex: number): void {
   const p = state.players[playerIndex];
-  if (!p || p.status !== 'active' || state.phase === 'ended') return;
-  p.status = 'abandoned';
+  if (!p || p.status !== "active" || state.phase === "ended") return;
+  p.status = "abandoned";
   const t = p.team;
   const team = state.teams[t];
-  const partnerLeft = team.members.some((m) => state.players[m].status === 'active');
+  const partnerLeft = team.members.some((m) => state.players[m].status === "active");
   if (partnerLeft) {
     // The team keeps its move: a partner takes the turn the leaver was on.
     if (state.currentTurn === playerIndex) takeTurn(state, t);
     updateEliminations(state);
     return;
   }
-  team.status = 'abandoned';
+  team.status = "abandoned";
   // Placed where they stood, the moment they went: a team that walks out with
   // three still standing genuinely did outlast the two already gone. Its own
   // single-team group, before anything else this call may knock out — the
@@ -1042,11 +1035,11 @@ export function abandonPlayer(state: GameState, playerIndex: number): void {
  */
 export function abandonTeam(state: GameState, t: number): void {
   const team = state.teams[t];
-  if (!team || team.status !== 'active' || state.phase === 'ended') return;
+  if (!team || team.status !== "active" || state.phase === "ended") return;
   for (const m of team.members) {
-    if (state.players[m].status === 'active') state.players[m].status = 'abandoned';
+    if (state.players[m].status === "active") state.players[m].status = "abandoned";
   }
-  team.status = 'abandoned';
+  team.status = "abandoned";
   state.knockouts.push([t]);
   if (teamOf(state, state.currentTurn) === t) passTurn(state);
   updateEliminations(state);
@@ -1060,19 +1053,19 @@ export function abandonTeam(state: GameState, t: number): void {
  */
 export function restorePlayer(state: GameState, playerIndex: number): boolean {
   const p = state.players[playerIndex];
-  if (!p || state.phase === 'ended' || p.status !== 'abandoned') return false;
+  if (!p || state.phase === "ended" || p.status !== "abandoned") return false;
   const t = p.team;
   const team = state.teams[t];
-  if (!team || team.status === 'eliminated') return false;
+  if (!team || team.status === "eliminated") return false;
   // Placement closed without their team: it holds no circles and can never
   // place one now, so an "active" seat here would be one nobody can ever move
   // for.
-  if (state.phase === 'playing' && team.placed === 0) return false;
-  p.status = 'active';
+  if (state.phase === "playing" && team.placed === 0) return false;
+  p.status = "active";
   // They rejoin the rotation where they always sat in it: nothing about the
   // order changes, so their next turn comes round exactly as it would have.
-  if (team.status === 'abandoned') {
-    team.status = 'active';
+  if (team.status === "abandoned") {
+    team.status = "active";
     // Back in it, so the team has no finishing place any more. Only ever
     // reverses an abandonment, and an abandonment is always its own
     // single-team group, so taking the team out and dropping any group left

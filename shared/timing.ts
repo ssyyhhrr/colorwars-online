@@ -52,9 +52,7 @@ export const EFFECT_MS = 520;
  */
 export function moveShowMs(waves: number, effects = 0): number {
   return (
-    SQUARE_UP_MS +
-    (waves === 0 ? 0 : waves * (SQUARE_UP_MS + FLIGHT_MS) + SETTLE_MS) +
-    effects * EFFECT_MS
+    SQUARE_UP_MS + (waves === 0 ? 0 : waves * (SQUARE_UP_MS + FLIGHT_MS) + SETTLE_MS) + effects * EFFECT_MS
   );
 }
 

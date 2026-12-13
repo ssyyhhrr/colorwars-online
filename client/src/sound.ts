@@ -21,9 +21,9 @@
  */
 const FILES = {
   /** A dot going down — every move, whoever played it. */
-  move: '/sounds/move.wav',
+  move: "/sounds/move.wav",
   /** One wave of a chain reaction landing. Pitched; see `captureVoices`. */
-  capture: '/sounds/capture.wav',
+  capture: "/sounds/capture.wav",
   /**
    * A power-up going off mid-chain, in chaos mode. One sound for all six: they
    * share a beat and the screen is already saying which of them it was, and six
@@ -31,23 +31,23 @@ const FILES = {
    * all. Played pitched down for a fresh drop landing at the end of a move,
    * which is the same event running the other way.
    */
-  power: '/sounds/power.wav',
+  power: "/sounds/power.wav",
   /** The board becoming yours. */
-  turn: '/sounds/turn.wav',
+  turn: "/sounds/turn.wav",
   /** A clock reaching zero. */
-  timeout: '/sounds/timeout.wav',
+  timeout: "/sounds/timeout.wav",
   /** Somebody new in the lobby beside you. */
-  join: '/sounds/join.wav',
+  join: "/sounds/join.wav",
   /** Somebody gone from the room, whether it is waiting or playing. */
-  leave: '/sounds/leave.wav',
+  leave: "/sounds/leave.wav",
   /** The game held up while a player who dropped is given a minute to return. */
-  pause: '/sounds/pause.wav',
+  pause: "/sounds/pause.wav",
   /** Your own clock down to its last ten seconds. */
-  hurry: '/sounds/hurry.wav',
+  hurry: "/sounds/hurry.wav",
   /** The game decided, and it went your way. */
-  win: '/sounds/win.wav',
+  win: "/sounds/win.wav",
   /** The game decided, and it did not. */
-  lose: '/sounds/lose.wav',
+  lose: "/sounds/lose.wav",
 } as const;
 
 export type Sound = keyof typeof FILES;
@@ -163,12 +163,12 @@ export function captureVoices(wave: number): Voice[] {
   return voices;
 }
 
-const MUTE_KEY = 'colorwars-muted';
-const VOLUME_KEY = 'colorwars-volume';
+const MUTE_KEY = "colorwars-muted";
+const VOLUME_KEY = "colorwars-volume";
 
 function storedMute(): boolean {
   try {
-    return localStorage.getItem(MUTE_KEY) === '1';
+    return localStorage.getItem(MUTE_KEY) === "1";
   } catch {
     return false;
   }
@@ -239,12 +239,12 @@ function audio(): AudioContext | null {
 // Somebody watching a game they arrived at by link may not have touched the
 // page at all, so their context is still suspended when the first move lands.
 // The next thing they do — anything at all — is taken as leave to make noise.
-if (typeof window !== 'undefined') {
+if (typeof window !== "undefined") {
   const wake = () => {
-    if (ctx?.state === 'suspended') void ctx.resume();
+    if (ctx?.state === "suspended") void ctx.resume();
   };
-  window.addEventListener('pointerdown', wake);
-  window.addEventListener('keydown', wake);
+  window.addEventListener("pointerdown", wake);
+  window.addEventListener("keydown", wake);
 }
 
 async function load(name: Sound, ac: AudioContext): Promise<AudioBuffer | null> {
@@ -286,7 +286,7 @@ function emit(name: Sound, rate: number, share: number): void {
   if (muted) return;
   const ac = audio();
   if (!ac) return;
-  if (ac.state === 'suspended') void ac.resume();
+  if (ac.state === "suspended") void ac.resume();
   void buffer(name, ac).then((buf) => {
     // Checked again on the way out: loading is not instant, and the sound may
     // have been turned off in the meantime.
@@ -320,7 +320,7 @@ export function playCapture(wave: number): void {
   for (const v of captureVoices(wave)) {
     // At the join of the cycle a voice has faded to nothing. No sense handing
     // the mixer silence to add up.
-    if (v.gain > 0.001) emit('capture', v.rate, v.gain);
+    if (v.gain > 0.001) emit("capture", v.rate, v.gain);
   }
 }
 
@@ -331,7 +331,7 @@ export function isMuted(): boolean {
 export function setMuted(next: boolean): void {
   muted = next;
   try {
-    localStorage.setItem(MUTE_KEY, next ? '1' : '0');
+    localStorage.setItem(MUTE_KEY, next ? "1" : "0");
   } catch {
     // A browser refusing storage is no reason to refuse the setting itself;
     // it just will not be remembered past this page.

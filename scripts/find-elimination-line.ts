@@ -21,14 +21,14 @@
  *
  *   npx tsx scripts/find-elimination-line.ts
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { applyMove, createGame, gridCounts, isEnded, placementBlocked } from '../shared/game';
-import type { Cell, CellUpdate, GameState } from '../shared/types';
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { applyMove, createGame, gridCounts, isEnded, placementBlocked } from "../shared/game";
+import type { Cell, CellUpdate, GameState } from "../shared/types";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const OUT = join(root, 'tests', 'elimination-line.json');
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const OUT = join(root, "tests", "elimination-line.json");
 
 /** Two players, so two seats to count. */
 const SEATS = 2;
@@ -78,7 +78,7 @@ function legalMoves(state: GameState, seat: number): [number, number][] {
   for (let r = 0; r < state.size; r++) {
     for (let c = 0; c < state.size; c++) {
       const cell = state.grid[r][c];
-      if (state.phase === 'placement') {
+      if (state.phase === "placement") {
         if (cell.owner === null && !placementBlocked(state, r, c)) out.push([r, c]);
       } else if (cell.owner === seat) out.push([r, c]);
     }
@@ -98,7 +98,9 @@ function applyUpdates(grid: Cell[][], updates: CellUpdate[]): Cell[][] {
 }
 
 function sameGrid(a: Cell[][], b: Cell[][]): boolean {
-  return a.every((row, r) => row.every((cell, c) => cell.owner === b[r][c].owner && cell.dots === b[r][c].dots));
+  return a.every((row, r) =>
+    row.every((cell, c) => cell.owner === b[r][c].owner && cell.dots === b[r][c].dots),
+  );
 }
 
 /**
@@ -107,8 +109,8 @@ function sameGrid(a: Cell[][], b: Cell[][]): boolean {
  */
 function fixtureFrom(random: () => number): Fixture | null {
   const state = createGame([
-    { id: 'a', name: 'A', color: 0 },
-    { id: 'b', name: 'B', color: 1 },
+    { id: "a", name: "A", color: 0 },
+    { id: "b", name: "B", color: 1 },
   ]);
   const moves: Move[] = [];
 
@@ -130,7 +132,7 @@ function fixtureFrom(random: () => number): Fixture | null {
 
     // Nobody was knocked out — the game ran out of board rather than ending in
     // a chain, which is not what this fixture is for.
-    const outSeat = state.players.findIndex((p) => p.status === 'eliminated');
+    const outSeat = state.players.findIndex((p) => p.status === "eliminated");
     if (outSeat < 0) return null;
 
     // Wave by wave, exactly as `Board` draws it: the wave empties its circles
@@ -156,7 +158,7 @@ function fixtureFrom(random: () => number): Fixture | null {
     // The property the whole fixture rests on: replaying the sequence lands on
     // the board the engine itself arrived at.
     if (!sameGrid(g, state.grid)) {
-      throw new Error('replaying the deciding move did not reproduce the engine board');
+      throw new Error("replaying the deciding move did not reproduce the engine board");
     }
 
     const outAfterWave = counts.findIndex((c) => c[outSeat] === 0) + 1;
@@ -205,4 +207,4 @@ console.log(`Wrote ${OUT}: ${shortest} moves.`);
 console.log(
   `  move ${decider.afterMove}: ${decider.waves} waves, seat ${decider.outSeat} out on wave ${decider.outAfterWave}`,
 );
-for (const [i, c] of decider.counts.entries()) console.log(`    wave ${i + 1}: ${c.join(' / ')}`);
+for (const [i, c] of decider.counts.entries()) console.log(`    wave ${i + 1}: ${c.join(" / ")}`);

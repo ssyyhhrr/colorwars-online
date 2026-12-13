@@ -1,8 +1,8 @@
-import { randomUUID } from 'node:crypto';
-import { dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import react from '@vitejs/plugin-react';
-import { defineConfig, type Plugin } from 'vite';
+import { randomUUID } from "node:crypto";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import react from "@vitejs/plugin-react";
+import { defineConfig, type Plugin } from "vite";
 
 const root = dirname(fileURLToPath(import.meta.url));
 
@@ -23,12 +23,12 @@ const serverPort = Number(process.env.COLORWARS_SERVER_PORT) || 3001;
 function buildId(): Plugin {
   const id = randomUUID();
   return {
-    name: 'colorwars-build-id',
+    name: "colorwars-build-id",
     config: (_, { command }) => ({
-      define: { __BUILD_ID__: JSON.stringify(command === 'build' ? id : null) },
+      define: { __BUILD_ID__: JSON.stringify(command === "build" ? id : null) },
     }),
     generateBundle() {
-      this.emitFile({ type: 'asset', fileName: 'build-id.txt', source: id });
+      this.emitFile({ type: "asset", fileName: "build-id.txt", source: id });
     },
   };
 }
@@ -57,17 +57,17 @@ export default defineConfig({
      * nothing needs. `host: true` would cover both, and would also publish it
      * to the LAN.
      */
-    host: '127.0.0.1',
+    host: "127.0.0.1",
     port: 5173,
     proxy: {
-      '/socket.io': {
+      "/socket.io": {
         target: `http://localhost:${serverPort}`,
         ws: true,
       },
     },
   },
   build: {
-    outDir: 'dist',
+    outDir: "dist",
     emptyOutDir: true,
   },
 });
