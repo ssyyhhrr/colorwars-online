@@ -47,8 +47,8 @@
 ## 🎨 About The Project
 
 <p float="left">
-  <img src=".github/screenshots/desktop.png" height="400" alt="A four-player game on a desktop" />
-  <img src=".github/screenshots/phone.png" height="400" alt="The same game on a phone" />
+  <img src=".github/screenshots/desktop.png" height="380" alt="A four-player game on a desktop" />
+  <img src=".github/screenshots/phone.png" height="380" alt="The same game on a phone" />
 </p>
 
 Color Wars Online is a real-time multiplayer take on the chain-reaction game. Everyone starts with a single circle; on your turn you add a dot to one of your own. A circle that reaches four dots bursts, throwing a dot into each neighbour and capturing it, and a captured circle that reaches four bursts too. Lose every circle and you're out. Take the whole board and you win.
