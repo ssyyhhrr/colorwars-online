@@ -392,7 +392,7 @@ export function applyMove(
   if (state.phase === "ended") return { ok: false, error: "The game is over" };
   if (playerIndex !== state.currentTurn) return { ok: false, error: "Not your turn" };
   const player = state.players[playerIndex];
-  if (!player || player.status !== "active") return { ok: false, error: "You are not in the game" };
+  if (player?.status !== "active") return { ok: false, error: "You are not in the game" };
   if (r < 0 || c < 0 || r >= state.size || c >= state.size) {
     return { ok: false, error: "Out of bounds" };
   }
@@ -629,7 +629,8 @@ function explodeChain(
     // already changed. That is the whole point of resolving inside the chain:
     // a pickup bends the cascade that found it.
     while (pending.length > 0 && guard++ < MAX_CHAIN) {
-      const hit = pending.shift()!;
+      const hit = at(pending, 0);
+      pending.shift();
       steps.push(applyEffect(state, hit, byPlayer, mover, next, pending, playable, deps));
       if (!opponentCellsRemain(state, byPlayer)) return; // conquered mid-effect
     }
@@ -754,7 +755,7 @@ function applyEffect(
         }
       }
       if (targets.length > 0) {
-        const [tr, tc] = at(targets, deps?.rand?.(targets.length) ?? 0);
+        const [tr, tc] = at(targets, deps?.rand(targets.length) ?? 0);
         const cell = cellAt(state.grid, tr, tc);
         cell.owner = byPlayer;
         note(tr, tc);
@@ -847,7 +848,7 @@ function scheduleDrop(state: GameState, deps?: MoveDeps): void {
     return;
   }
   const lap = activeCount(state);
-  state.chaos.nextDropIn = 1 + (deps?.rand?.(Math.max(1, lap)) ?? 0);
+  state.chaos.nextDropIn = 1 + (deps?.rand(Math.max(1, lap)) ?? 0);
 }
 
 /**
@@ -883,10 +884,10 @@ function dropPowerUp(state: GameState, deps?: MoveDeps): CellUpdate | null {
   // the board — what is already down stays down, and only the next is refused.
   if (live >= activeCount(state)) return null;
   if (free.length === 0) return null;
-  const [r, c] = at(free, deps?.rand?.(free.length) ?? 0);
+  const [r, c] = at(free, deps?.rand(free.length) ?? 0);
   // Drawn at spawn rather than at collection, which visibility forces: the icon
   // has to be decided before it can be drawn.
-  const kind = deps?.chaos?.force ?? drawPowerUp(deps?.rand?.(POWER_UP_WEIGHT_TOTAL) ?? 0);
+  const kind = deps?.chaos?.force ?? drawPowerUp(deps?.rand(POWER_UP_WEIGHT_TOTAL) ?? 0);
   cellAt(state.grid, r, c).power = kind;
   return { r, c, dots: 0, owner: null, power: kind };
 }
@@ -971,12 +972,12 @@ function eliminateTeam(state: GameState, t: number): void {
  * having to synthesise a whole `GameState` around it.
  */
 export function gridCounts(grid: Cell[][], seats: number): number[] {
-  const counts = new Array(seats).fill(0);
+  const counts = new Array<number>(seats).fill(0);
   for (const row of grid) {
     for (const cell of row) {
       // A cup can deal a narrower board between rounds; a stale owner index
       // must not write past the end.
-      if (cell.owner !== null && cell.owner < seats) counts[cell.owner]++;
+      if (cell.owner !== null && cell.owner < seats) counts[cell.owner] = at(counts, cell.owner) + 1;
     }
   }
   return counts;
@@ -1030,7 +1031,7 @@ function passTurn(state: GameState): void {
  */
 export function abandonPlayer(state: GameState, playerIndex: number): void {
   const p = state.players[playerIndex];
-  if (!p || p.status !== "active" || state.phase === "ended") return;
+  if (p?.status !== "active" || state.phase === "ended") return;
   p.status = "abandoned";
   const t = p.team;
   const team = at(state.teams, t);
@@ -1057,7 +1058,7 @@ export function abandonPlayer(state: GameState, playerIndex: number): void {
  */
 export function abandonTeam(state: GameState, t: number): void {
   const team = state.teams[t];
-  if (!team || team.status !== "active" || state.phase === "ended") return;
+  if (team?.status !== "active" || state.phase === "ended") return;
   for (const m of team.members) {
     if (at(state.players, m).status === "active") at(state.players, m).status = "abandoned";
   }

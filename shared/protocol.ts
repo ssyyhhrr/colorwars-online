@@ -109,7 +109,7 @@ export interface SocketData {
  * A payload as it actually arrives: anything, or nothing. Every field the client
  * is meant to send may be missing or of the wrong type.
  */
-type UntrustedPayload<P> = { [K in keyof P]?: unknown } | null | undefined;
+type UntrustedPayload<P> = Partial<Record<keyof P, unknown>> | null | undefined;
 
 /** An acknowledgement callback as it actually arrives: possibly not a function at all. */
 type UntrustedAck<A> = A | undefined;

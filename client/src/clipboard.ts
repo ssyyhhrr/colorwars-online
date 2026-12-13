@@ -9,7 +9,7 @@
  */
 export async function copyText(text: string): Promise<boolean> {
   try {
-    if (window.isSecureContext && navigator.clipboard) {
+    if (window.isSecureContext && "clipboard" in navigator) {
       await navigator.clipboard.writeText(text);
       return true;
     }
@@ -32,7 +32,7 @@ function selectionCopy(text: string): boolean {
   field.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;opacity:0;";
   document.body.appendChild(field);
 
-  let copied = false;
+  let copied: boolean;
   try {
     field.focus();
     field.select();
@@ -44,6 +44,8 @@ function selectionCopy(text: string): boolean {
     selection?.removeAllRanges();
     selection?.addRange(range);
     field.setSelectionRange(0, text.length);
+    // Deprecated, and still the only way to copy over plain HTTP; see above.
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     copied = document.execCommand("copy");
   } catch {
     copied = false;
@@ -51,6 +53,6 @@ function selectionCopy(text: string): boolean {
 
   document.body.removeChild(field);
   window.getSelection()?.removeAllRanges();
-  previous?.focus?.();
+  previous?.focus();
   return copied;
 }

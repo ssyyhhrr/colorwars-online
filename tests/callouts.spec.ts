@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { at } from "../shared/at";
+import { must } from "../shared/at";
 
 /**
  * Two real browsers, one real room, and a recorded line of play that is known
@@ -25,7 +26,7 @@ interface Fixture {
   }[];
 }
 
-const fixture: Fixture = JSON.parse(readFileSync(join(here, "callout-line.json"), "utf8"));
+const fixture = JSON.parse(readFileSync(join(here, "callout-line.json"), "utf8")) as Fixture;
 
 /** The words the client puts on each kind — kept in step with `Game.tsx`. */
 const TEXT: Record<Fixture["expect"][number]["kind"], string> = {
@@ -65,7 +66,8 @@ async function openHome(browser: Browser, name: string): Promise<Seat> {
 async function watchCallouts(page: Page): Promise<void> {
   await page.evaluate(() => {
     const w = window as unknown as { __callouts?: unknown[]; __calloutObs?: MutationObserver };
-    w.__callouts = [];
+    const seen: unknown[] = [];
+    w.__callouts = seen;
     w.__calloutObs?.disconnect();
     const chips = document.querySelector(".chips");
     if (!chips) throw new Error("no chips row on screen");
@@ -75,7 +77,7 @@ async function watchCallouts(page: Page): Promise<void> {
           if (!(node instanceof HTMLElement) || !node.classList.contains("callout")) continue;
           const chip = node.closest(".chip");
           const seat = chip ? Array.from(chips.children).indexOf(chip) : -1;
-          w.__callouts!.push({ seat, text: (node.textContent ?? "").trim() });
+          seen.push({ seat, text: node.textContent.trim() });
         }
       }
     });
@@ -111,10 +113,12 @@ test("callouts rise off the mover chip through a recorded game", async ({ browse
   const guest = await openHome(browser, "Guesty");
 
   await host.page.getByRole("button", { name: "Create a room" }).click();
-  const code = ((await host.page.locator(".room-code").innerText()).match(/[A-Z0-9]{4}/) ?? [])[0];
-  expect(code, "the lobby should show a four-character room code").toBeTruthy();
+  const code = must(
+    /[A-Z0-9]{4}/.exec(await host.page.locator(".room-code").innerText())?.[0],
+    "a four-character room code in the lobby",
+  );
 
-  await guest.page.locator(".code-input").fill(code!);
+  await guest.page.locator(".code-input").fill(code);
   await guest.page.getByRole("button", { name: "Join", exact: true }).click();
   await expect(guest.page.locator(".player-list li")).toHaveCount(2);
 
@@ -149,9 +153,8 @@ test("callouts rise off the mover chip through a recorded game", async ({ browse
 
     if (due.length) for (const page of pages) await watchCallouts(page);
 
-    const mover = bySeat.get(seat);
-    expect(mover, `no browser holds seat ${seat}`).toBeTruthy();
-    await playMove(mover!, r, c);
+    const mover = must(bySeat.get(seat), `a browser in seat ${seat}`);
+    await playMove(mover, r, c);
 
     if (!due.length) continue;
 
@@ -159,9 +162,7 @@ test("callouts rise off the mover chip through a recorded game", async ({ browse
     for (const e of due) {
       await host.page.waitForFunction(
         (text) =>
-          [...document.querySelectorAll(".chips .callout")].some(
-            (el) => (el.textContent ?? "").trim() === text,
-          ),
+          [...document.querySelectorAll(".chips .callout")].some((el) => el.textContent.trim() === text),
         TEXT[e.kind],
         { timeout: 30_000 },
       );

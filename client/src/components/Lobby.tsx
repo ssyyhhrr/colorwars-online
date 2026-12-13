@@ -144,11 +144,11 @@ export default function Lobby({
   return (
     <div className="card lobby">
       <h2>Room code</h2>
-      <button className="room-code" onClick={copyCode} title="Copy to clipboard">
+      <button className="room-code" onClick={() => void copyCode()} title="Copy to clipboard">
         {room.code}
         <span className="copy-hint">tap to copy</span>
       </button>
-      <button className="btn copy-link" onClick={copyLink}>
+      <button className="btn copy-link" onClick={() => void copyLink()}>
         🔗 Copy invite link
       </button>
       <p className="subtitle">Friends with the link join in one tap — or share the code instead.</p>

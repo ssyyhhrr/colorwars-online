@@ -85,7 +85,7 @@ async function main(): Promise<void> {
     const host = at(pages, 0);
 
     await host.getByRole("button", { name: "Create a room" }).click();
-    const code = ((await host.locator(".room-code").innerText()).match(/[A-Z0-9]{4}/) ?? [])[0];
+    const code = (/[A-Z0-9]{4}/.exec(await host.locator(".room-code").innerText()) ?? [])[0];
     if (!code) throw new Error("the lobby did not show a room code");
     for (const guest of pages.slice(1)) {
       await guest.locator(".code-input").fill(code);

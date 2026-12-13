@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { at } from "../shared/at";
+import { at, must } from "../shared/at";
 
 /**
  * Two real browsers, one real room, and a recorded line of play that is known to
@@ -32,7 +32,7 @@ interface Fixture {
   };
 }
 
-const fixture: Fixture = JSON.parse(readFileSync(join(here, "walkout-line.json"), "utf8"));
+const fixture = JSON.parse(readFileSync(join(here, "walkout-line.json"), "utf8")) as Fixture;
 
 /** Two players, so a 5x5 board — see `gridSizeFor`. */
 const SIZE = 5;
@@ -73,7 +73,7 @@ async function watchScreen(page: Page): Promise<void> {
     const w = window as unknown as { __seen?: unknown[] };
     const snap = () => ({
       counts: Array.from(document.querySelectorAll(".chips .chip-count")).map((el) =>
-        Number((el.textContent ?? "").trim()),
+        Number(el.textContent.trim()),
       ),
       ended: document.querySelector(".overlay-card") !== null,
       told: (document.querySelector(".toast")?.textContent ?? "").includes("left the game"),
@@ -111,10 +111,12 @@ test("walking out mid-cascade waits for the board before the result goes up", as
   const guest = await openHome(browser, "Guesty");
 
   await host.page.getByRole("button", { name: "Create a room" }).click();
-  const code = ((await host.page.locator(".room-code").innerText()).match(/[A-Z0-9]{4}/) ?? [])[0];
-  expect(code, "the lobby should show a four-character room code").toBeTruthy();
+  const code = must(
+    /[A-Z0-9]{4}/.exec(await host.page.locator(".room-code").innerText())?.[0],
+    "a four-character room code in the lobby",
+  );
 
-  await guest.page.locator(".code-input").fill(code!);
+  await guest.page.locator(".code-input").fill(code);
   await guest.page.getByRole("button", { name: "Join", exact: true }).click();
   await expect(guest.page.locator(".player-list li")).toHaveCount(2);
 
@@ -134,15 +136,17 @@ test("walking out mid-cascade waits for the board before the result goes up", as
   ]);
   const { cascade } = fixture;
   // The one whose cascade it is stays to watch it; the other walks out of it.
-  const stayer = bySeat.get(at(fixture.moves, cascade.afterMove - 1)[0])!;
+  const stayer = must(
+    bySeat.get(at(fixture.moves, cascade.afterMove - 1)[0]),
+    "a browser for the cascade's mover",
+  );
   const leaver = stayer === host ? guest : host;
 
   for (let n = 1; n <= fixture.moves.length; n++) {
     const [seat, r, c] = at(fixture.moves, n - 1);
     if (n === cascade.afterMove) await watchScreen(stayer.page);
-    const mover = bySeat.get(seat);
-    expect(mover, `no browser holds seat ${seat}`).toBeTruthy();
-    await playMove(mover!, r, c);
+    const mover = must(bySeat.get(seat), `a browser in seat ${seat}`);
+    await playMove(mover, r, c);
   }
 
   // Out the moment the first wave has landed, with three still to come.

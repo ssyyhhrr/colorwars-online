@@ -64,7 +64,7 @@ function startServer(): Promise<number> {
     }, STARTUP_TIMEOUT_MS);
 
     pipeOutput(child, "server", (line) => {
-      const match = line.match(PORT_ANNOUNCE);
+      const match = PORT_ANNOUNCE.exec(line);
       if (!match || settled) return;
       settled = true;
       clearTimeout(timer);
@@ -105,7 +105,7 @@ startServer()
     if (port !== 3001) console.log(`[dev] Port 3001 was busy — game server is on ${port} instead.`);
     startClient(port);
   })
-  .catch((err: Error) => {
-    console.error(`[dev] ${err.message}`);
+  .catch((err: unknown) => {
+    console.error(`[dev] ${err instanceof Error ? err.message : String(err)}`);
     shutdown(1);
   });

@@ -18,9 +18,9 @@ import {
 } from "../shared/game";
 import { MAP_SHAPES, isPlayable } from "../shared/mapShapes";
 import type { PowerUpKind } from "../shared/powerups";
-import type { GameState } from "../shared/types";
+import type { GameState, RoomView } from "../shared/types";
 import { listenWithFallback } from "../server/port";
-import { at, cellAt } from "../shared/at";
+import { at, cellAt, must } from "../shared/at";
 
 // Point at a running server, or at the Vite dev server to exercise its proxy too.
 const URL = process.env["E2E_URL"] ?? "http://localhost:3101";
@@ -47,10 +47,7 @@ type Reply<E extends AckEvent> =
  * has already failed a check, and reading on from it fails the run.
  */
 type Flat<U> = {
-  [K in U extends unknown ? keyof U : never]: Exclude<
-    U extends unknown ? (K extends keyof U ? U[K] : never) : never,
-    undefined
-  >;
+  [K in U extends unknown ? keyof U : never]: U extends unknown ? (K extends keyof U ? U[K] : never) : never;
 };
 
 /**
@@ -90,16 +87,6 @@ function waitFor<E extends keyof ServerToClientEvents>(
     };
     raw.on(name, handler);
   });
-}
-
-/**
- * Something the check has every reason to expect is there — the clock in a
- * timed game, the move on a move update. If it is not, the run stops here
- * with a name for what was missing.
- */
-function must<T>(value: T | null | undefined, what = "a value"): T {
-  if (value === null || value === undefined) throw new Error(`expected ${what}, got ${String(value)}`);
-  return value;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -284,7 +271,7 @@ function chaosRuleChecks() {
   /** A `rand` that hands back the numbers it is given, then zeroes for ever. */
   const scripted = (values: number[]): MoveDeps["rand"] => {
     const queue = [...values];
-    return (n) => Math.max(0, Math.min(queue.length ? queue.shift()! : 0, n - 1));
+    return (n) => Math.max(0, Math.min(queue.shift() ?? 0, n - 1));
   };
   /** A `rand` that is the same sequence every run, for the scans over a shape. */
   const seeded = (seed: number): MoveDeps["rand"] => {
@@ -340,7 +327,7 @@ function chaosRuleChecks() {
     // that has placed nothing cannot be knocked off the board.
     for (const t of game.teams) t.placed = 1;
     // Out of the way: these tests are about collection, not about scheduling.
-    game.chaos!.nextDropIn = 99;
+    must(game.chaos).nextDropIn = 99;
     return game;
   }
   const put = (game: GameState, r: number, c: number, owner: number, dots: number) => {
@@ -383,7 +370,7 @@ function chaosRuleChecks() {
   const lapped = board();
   put(lapped, 0, 0, 0, 1);
   put(lapped, 4, 4, 1, 1);
-  lapped.chaos!.nextDropIn = 2;
+  must(lapped.chaos).nextDropIn = 2;
   // Per drop: the square, then the kind, then the next lap.
   const lapDeps: MoveDeps = { rand: scripted([0, 0, 1, 0, 0, 1]) };
   const counts: number[] = [];
@@ -392,7 +379,7 @@ function chaosRuleChecks() {
     const at = lapped.currentTurn === 0 ? { r: 0, c: 0 } : { r: 4, c: 4 };
     play(lapped, at.r, at.c, lapDeps);
     counts.push(markers(lapped).length);
-    schedule.push(lapped.chaos!.nextDropIn);
+    schedule.push(must(lapped.chaos).nextDropIn);
   }
   check(
     "one drop lands per lap of the table, at the point in it that was drawn",
@@ -410,7 +397,7 @@ function chaosRuleChecks() {
   for (let r = 0; r < packed.size; r++) {
     for (let c = 0; c < packed.size; c++) put(packed, r, c, (r + c) % 2, 1);
   }
-  packed.chaos!.nextDropIn = 1;
+  must(packed.chaos).nextDropIn = 1;
   const packedSeat = packed.currentTurn;
   const mine = must(
     packed.grid.flatMap((row, r) =>
@@ -432,7 +419,7 @@ function chaosRuleChecks() {
   put(capped, 4, 4, 1, 1);
   cellAt(capped.grid, 0, 4).power = "quake";
   cellAt(capped.grid, 4, 0).power = "crater";
-  capped.chaos!.nextDropIn = 1;
+  must(capped.chaos).nextDropIn = 1;
   const cappedOut = play(capped, 0, 0, { rand: scripted([]) });
   check(
     "a board already holding one drop per seat takes no more",
@@ -449,7 +436,7 @@ function chaosRuleChecks() {
   put(overridden, 4, 4, 1, 1);
   cellAt(overridden.grid, 0, 4).power = "quake";
   cellAt(overridden.grid, 4, 0).power = "crater";
-  overridden.chaos!.nextDropIn = 1;
+  must(overridden.chaos).nextDropIn = 1;
   const everyDeps: MoveDeps = { rand: seeded(23), chaos: { every: 1, force: null } };
   let overrideLanded = 0;
   for (let i = 0; i < 4; i++) {
@@ -480,7 +467,7 @@ function chaosRuleChecks() {
   );
 
   // Three down, two seats left: over the cap, so the next lap is refused.
-  shrunk.chaos!.nextDropIn = 1;
+  must(shrunk.chaos).nextDropIn = 1;
   const overCap = play(shrunk, 6, 0, { rand: scripted([]) });
   check(
     "and the tighter cap refuses the next drop",
@@ -490,7 +477,7 @@ function chaosRuleChecks() {
 
   // Back to two live drops, which is the cap rather than under it: still no.
   delete cellAt(shrunk.grid, 0, 0).power;
-  shrunk.chaos!.nextDropIn = 1;
+  must(shrunk.chaos).nextDropIn = 1;
   const atCap = play(shrunk, 2, 3, { rand: scripted([]) });
   check(
     "and still refuses it at the cap rather than only above it",
@@ -500,7 +487,7 @@ function chaosRuleChecks() {
 
   // One live drop against a cap of two: a slot has come free, so one lands.
   delete cellAt(shrunk.grid, 0, 1).power;
-  shrunk.chaos!.nextDropIn = 1;
+  must(shrunk.chaos).nextDropIn = 1;
   const underCap = play(shrunk, 0, 6, { rand: scripted([]) });
   check(
     "and takes one again as soon as the count falls back under the cap",
@@ -550,10 +537,10 @@ function chaosRuleChecks() {
   const fired = (game: GameState) =>
     (applyMove(game, 0, 2, 2, { rand: scripted([]) }).steps ?? [])
       .filter((s) => s.effect)
-      .map((s) => s.effect!.kind);
+      .map((s) => must(s.effect).kind);
 
   const over = setUp("overload");
-  const overSteps = applyMove(over, 0, 2, 2, { rand: scripted([]) }).steps!;
+  const overSteps = must(applyMove(over, 0, 2, 2, { rand: scripted([]) }).steps);
   check(
     "overload takes its square to four and bursts it",
     overSteps.length === 3 &&
@@ -625,7 +612,7 @@ function chaosRuleChecks() {
   put(dropped, 4, 4, 1, 3);
   put(dropped, 4, 0, 1, 3);
   cellAt(dropped.grid, 2, 3).power = "quake";
-  const quakeSteps = applyMove(dropped, 0, 2, 2, { rand: scripted([]) }).steps!;
+  const quakeSteps = must(applyMove(dropped, 0, 2, 2, { rand: scripted([]) }).steps);
   check(
     "a quake that drops a queued circle below four calls that burst off",
     quakeSteps.length === 2 &&
@@ -646,12 +633,12 @@ function chaosRuleChecks() {
   cellAt(chained.grid, 2, 3).power = "overload";
   cellAt(chained.grid, 1, 3).power = "crater";
   const chainOut = applyMove(chained, 0, 2, 2, { rand: scripted([]) });
-  const chainSteps = chainOut.steps!;
+  const chainSteps = must(chainOut.steps);
   check(
     "a drop planted on by an effect is collected and fires too",
     chainSteps
       .filter((s) => s.effect)
-      .map((s) => s.effect!.kind)
+      .map((s) => must(s.effect).kind)
       .join() === "wildfire,overload,crater",
     chainSteps.map((s) => s.effect?.kind ?? "wave").join(", "),
   );
@@ -747,7 +734,7 @@ function teamRuleChecks() {
     "a free-for-all board has one team per seat, with the same index",
     ffa.teams.length === 3 &&
       ffa.players.every((p, i) => p.team === i && at(ffa.teams, i).members.join() === `${i}`) &&
-      ffa.teamMode === false,
+      !ffa.teamMode,
   );
 
   // --- 2v2: Coral is Ann and Cat, Sky is Bo and Dee ---
@@ -778,14 +765,14 @@ function teamRuleChecks() {
   // --- a teammate plays their partner's circle ---
   const shared = twoTwo();
   const sharedOpen = openAll(shared);
-  const catsOpening = sharedOpen.at.get(2)!;
-  const bosOpening = sharedOpen.at.get(1)!;
+  const catsOpening = must(sharedOpen.at.get(2), "an opening for seat 2");
+  const bosOpening = must(sharedOpen.at.get(1), "an opening for seat 1");
   check("the playing phase opens on Ann", shared.currentTurn === 0);
   check("an opponent's circle is still refused", !applyMove(shared, 0, bosOpening.r, bosOpening.c).ok);
   const partnerTap = applyMove(shared, 0, catsOpening.r, catsOpening.c);
   check(
     "Ann can tap the circle Cat placed",
-    partnerTap.ok && partnerTap.tap?.owner === 0,
+    partnerTap.ok && partnerTap.tap.owner === 0,
     partnerTap.ok ? "" : partnerTap.error,
   );
   check(
@@ -955,7 +942,7 @@ async function main() {
   check(
     "lobby colours carried into the game",
     [...gsA.game.players]
-      .map((p: any) => p.color)
+      .map((p) => p.color)
       .sort()
       .join() === "1,4",
   );
@@ -1004,7 +991,7 @@ async function main() {
   check("placement broadcast tap 3 dots", must(u.move).tap.dots === 3);
   check(
     "the square played on is marked",
-    u.game.lastMove?.r === 2 && u.game.lastMove?.c === 3 && u.game.lastMove?.seat === openerSeat,
+    u.game.lastMove?.r === 2 && u.game.lastMove.c === 3 && u.game.lastMove.seat === openerSeat,
   );
 
   upd = waitFor(opener, "game:update", (u2) => u2.reason === "move");
@@ -1030,7 +1017,7 @@ async function main() {
   // a cascade makes hard to see, not where the cascade ended up.
   check(
     "the mark stays on the square tapped, blown up or not",
-    u.game.lastMove?.r === 2 && u.game.lastMove?.c === 3,
+    u.game.lastMove?.r === 2 && u.game.lastMove.c === 3,
   );
 
   // disconnect the waiting player -> pause
@@ -1066,7 +1053,7 @@ async function main() {
   // been — the snapshot has to say where play last was either way.
   check(
     "the snapshot says where play last was",
-    rejoin.game?.lastMove?.r === 2 && rejoin.game?.lastMove?.seat === openerSeat,
+    rejoin.game?.lastMove?.r === 2 && rejoin.game.lastMove.seat === openerSeat,
   );
   const ru = await resumeP;
   check("resume clears pauses", ru.pauses.length === 0);
@@ -1157,7 +1144,7 @@ async function seatProbeChecks() {
 
   const cameBack = answering();
   const took = await emitAck(cameBack, "room:rejoin", { code, token: quietJoin.token });
-  check("a seat nobody answers for goes back to whoever holds its token", took.ok, took.error ?? "");
+  check("a seat nobody answers for goes back to whoever holds its token", took.ok, took.error);
   check("and it is the same seat, not a second one", took.room.players.length === 2);
 
   // A claim that does not survive its own probe. The seat is held by a socket
@@ -1166,13 +1153,13 @@ async function seatProbeChecks() {
   // seated on its behalf: a seat stamped with a socket that has already
   // disconnected is one nothing can ever free, and the turn coming to rest
   // there would kill the board for everybody else in the room.
-  const third = waitFor(host, "room:update", (v: any) => v.players.length === 3);
+  const third = waitFor(host, "room:update", (v) => v.players.length === 3);
   const stillQuiet = io(URL);
   const stillQuietJoin = await emitAck(stillQuiet, "room:join", { code, name: "Quiet" });
   await third;
 
   const vanishing = io(URL);
-  vanishing.emit("room:rejoin", { code, token: stillQuietJoin.token }, () => {});
+  vanishing.emit("room:rejoin", { code, token: stillQuietJoin.token }, () => undefined);
   // Long enough to be waiting on the probe, nowhere near long enough for it to
   // have given up: the point is to disappear in the middle of it.
   await sleep(300);
@@ -1184,11 +1171,7 @@ async function seatProbeChecks() {
   // that has it — and letting go now takes the seat with it. That is the whole
   // test: a seat stamped with a socket that has already gone could never do
   // this, because nothing would ever match it again.
-  const freed = waitFor(
-    host,
-    "room:update",
-    (v: any) => !v.players.some((p: any) => p.id === stillQuietJoin.playerId),
-  );
+  const freed = waitFor(host, "room:update", (v) => !v.players.some((p) => p.id === stillQuietJoin.playerId));
   stillQuiet.disconnect();
   let released = true;
   try {
@@ -1230,7 +1213,7 @@ async function seatFreedMidProbeChecks() {
   // left open and is about to be closed. It has to be a game rather than a
   // lobby, because a lobby seat is simply taken away when its connection goes
   // and there is then nothing left to come back to.
-  const seated = waitFor(host, "room:update", (v: any) => v.players.length === 2);
+  const seated = waitFor(host, "room:update", (v) => v.players.length === 2);
   const firstTab = io(URL);
   const firstJoin = await emitAck(firstTab, "room:join", { code, name: "Two" });
   await seated;
@@ -1246,8 +1229,8 @@ async function seatFreedMidProbeChecks() {
   const got = await claim;
   check(
     "a seat emptied mid-probe goes to whoever was asking with its token",
-    got.ok === true,
-    got.ok ? "" : got.alreadyConnected ? "told the seat was taken" : (got.error ?? ""),
+    got.ok,
+    got.ok ? "" : got.alreadyConnected ? "told the seat was taken" : got.error,
   );
 
   for (const s of [host, secondTab]) s.disconnect();
@@ -1266,12 +1249,12 @@ async function chaosRoomChecks() {
   const code: string = made.code;
   const guest = io(URL);
   const guestJoin = await emitAck(guest, "room:join", { code, name: "Calm" });
-  check("a room starts with chaos off", made.room.chaos === false);
+  check("a room starts with chaos off", !made.room.chaos);
 
   const refused = await emitAck(guest, "room:chaos", { on: true });
-  check("a player cannot turn chaos mode on", !refused.ok, refused.error ?? "");
+  check("a player cannot turn chaos mode on", !refused.ok, refused.error);
 
-  const seen = waitFor(guest, "room:update", (v) => v.chaos === true);
+  const seen = waitFor(guest, "room:update", (v) => v.chaos);
   check("the host turns it on", (await emitAck(host, "room:chaos", { on: true })).ok);
   await seen;
   check("and everybody in the lobby is told, not just the host", true);
@@ -1281,7 +1264,7 @@ async function chaosRoomChecks() {
   const [gs] = await startedP;
   check("the board is dealt carrying the mode", gs.game.chaos !== null);
   const late = await emitAck(host, "room:chaos", { on: false });
-  check("and it cannot be switched once the game is under way", !late.ok, late.error ?? "");
+  check("and it cannot be switched once the game is under way", !late.ok, late.error);
 
   const { socks } = seating(gs.game, [
     { sock: host, playerId: made.playerId, token: made.token },
@@ -1313,7 +1296,7 @@ async function chaosRoomChecks() {
         mismatched = `(${drop.r},${drop.c})`;
       }
     }
-    if (placing && game.grid.flat().some((cell: any) => cell.power)) duringPlacement++;
+    if (placing && game.grid.flat().some((cell) => cell.power)) duringPlacement++;
   }
   check("no drop lands while the openings are going down", duringPlacement === 0);
   check("and once play is under way they do", announced > 0, `${announced} over the run`);
@@ -1343,18 +1326,18 @@ async function teamRoomChecks() {
     entries.push({ sock: at(socks, i), playerId: ack.playerId, token: ack.token });
   }
   const [host, bo, cat, dee] = socks;
-  check("a room starts in free-for-all", made.room.teamMode === false);
+  check("a room starts in free-for-all", !made.room.teamMode);
   check("and a held colour is refused there", !(await emitAck(cat, "room:color", { color: 0 })).ok);
   const refused = await emitAck(bo, "room:teams", { on: true });
-  check("a player cannot turn teams on", !refused.ok, refused.error ?? "");
+  check("a player cannot turn teams on", !refused.ok, refused.error);
 
-  let seen = waitFor(dee, "room:update", (v) => v.teamMode === true);
+  let seen = waitFor(dee, "room:update", (v) => v.teamMode);
   check("the host turns teams on", (await emitAck(host, "room:teams", { on: true })).ok);
   let view = await seen;
   check(
     "and turning it on moves nobody",
-    view.players.map((p: any) => p.color).join() === "0,1,2,3",
-    view.players.map((p: any) => p.color).join(),
+    view.players.map((p) => p.color).join() === "0,1,2,3",
+    view.players.map((p) => p.color).join(),
   );
 
   // Everybody on one colour is one team, with nobody to play.
@@ -1365,7 +1348,7 @@ async function teamRoomChecks() {
   check(
     "a start with one colour is refused",
     !oneTeam.ok && oneTeam.error === "Pick at least two teams",
-    oneTeam.error ?? "it started",
+    oneTeam.ok ? "it started" : oneTeam.error,
   );
   // Three on Coral and Dee alone on Sky: a 3v1, which does not start.
   await emitAck(dee, "room:color", { color: 1 });
@@ -1373,16 +1356,16 @@ async function teamRoomChecks() {
   check(
     "a start with uneven teams is refused",
     !uneven.ok && uneven.error === "Teams must be the same size",
-    uneven.error ?? "it started",
+    uneven.ok ? "it started" : uneven.error,
   );
   await emitAck(dee, "room:color", { color: 0 });
 
   // Off again: the earliest joiner keeps the shared colour, everyone else is
   // handed a free one.
-  seen = waitFor(dee, "room:update", (v) => v.teamMode === false);
+  seen = waitFor(dee, "room:update", (v) => !v.teamMode);
   check("the host turns teams off", (await emitAck(host, "room:teams", { on: false })).ok);
   view = await seen;
-  const offColors: number[] = view.players.map((p: any) => p.color);
+  const offColors: number[] = view.players.map((p) => p.color);
   check(
     "turning it off gives every duplicate but the earliest a free colour",
     offColors[0] === 0 && new Set(offColors).size === 4,
@@ -1395,7 +1378,7 @@ async function teamRoomChecks() {
   await emitAck(host, "room:timeControl", { id: "5+0" });
   await emitAck(bo, "room:color", { color: 1 });
   await emitAck(cat, "room:color", { color: 0 });
-  seen = waitFor(host, "room:update", (v) => v.players.map((p: any) => p.color).join() === "0,1,0,1");
+  seen = waitFor(host, "room:update", (v) => v.players.map((p) => p.color).join() === "0,1,0,1");
   await emitAck(dee, "room:color", { color: 1 });
   await seen;
 
@@ -1406,10 +1389,10 @@ async function teamRoomChecks() {
   await dealt;
   check(
     "dealt as two teams of two, each one colour",
-    game.teamMode === true &&
+    game.teamMode &&
       game.teams.length === 2 &&
       game.teams.every(
-        (t: any) =>
+        (t) =>
           t.members.length === 2 && t.members.every((m: number) => at(game.players, m).color === t.color),
       ),
   );
@@ -1472,7 +1455,7 @@ async function teamRoomChecks() {
   // A walkout knocks out only that player: the partner carries on. The pair
   // walking out is the one the host is not on, since the host's socket is the
   // one listening.
-  const hostSeat = game.players.findIndex((p: any) => p.id === made.playerId);
+  const hostSeat = game.players.findIndex((p) => p.id === made.playerId);
   const skyTeam = 1 - at(game.players, hostSeat).team;
   const skyMembers = at(game.teams, skyTeam).members;
   const skyA = at(skyMembers, 0);
@@ -1484,12 +1467,12 @@ async function teamRoomChecks() {
     "a member walking out leaves their team in, circles and all",
     at(game.players, skyA).status === "abandoned" &&
       at(game.teams, skyTeam).status === "active" &&
-      game.grid.flat().some((cell: any) => cell.owner === skyTeam),
+      game.grid.flat().some((cell) => cell.owner === skyTeam),
   );
 
   // Both out: the other team takes it, and both of them bank it.
   gone = waitFor(host, "game:update", (u) => u.game.phase === "ended");
-  const banked = waitFor(host, "room:update", (v) => v.players.filter((p: any) => p.wins === 1).length === 2);
+  const banked = waitFor(host, "room:update", (v) => v.players.filter((p) => p.wins === 1).length === 2);
   at(seat, skyB).emit("room:leave");
   game = (await gone).game;
   check("the game is won by a team", game.winner === 1 - skyTeam, `winner ${game.winner}`);
@@ -1498,8 +1481,8 @@ async function teamRoomChecks() {
   check(
     "and every member of it banks the win and the streak",
     winners.every((id: string) => {
-      const p = tally.players.find((q: any) => q.id === id);
-      return p?.wins === 1 && p?.streak === 1;
+      const p = tally.players.find((q) => q.id === id);
+      return p?.wins === 1 && p.streak === 1;
     }),
   );
 
@@ -1533,16 +1516,20 @@ async function teamCupChecks() {
   for (const [, e] of byId) await emitAck(e.sock, "room:color", { color: colors[names.indexOf(e.name)] });
   await emitAck(host, "room:tournament", { rounds: 3 });
 
-  const idOf = (name: string) => [...byId.entries()].find(([, e]) => e.name === name)![0];
+  const idOf = (name: string) =>
+    must(
+      [...byId.entries()].find(([, e]) => e.name === name),
+      name,
+    )[0];
   const coralIds = [idOf("Ann"), idOf("Cat")];
 
   let startedP = waitFor(host, "game:started");
   check("a team cup starts", (await emitAck(host, "game:start")).ok);
-  let lastTable: any = null;
+  let lastTable: RoomView | null = null;
   for (let round = 1; round <= 3; round++) {
     let game = (await startedP).game;
     await drawOver();
-    const socketOf = (s: number) => byId.get(at(game.players, s).id)!;
+    const socketOf = (s: number) => must(byId.get(at(game.players, s).id), `a socket for seat ${s}`);
     const sky = must(
       game.players.find((p) => p.color === 1),
       "a player on Sky",
@@ -1555,7 +1542,7 @@ async function teamCupChecks() {
       "room:update",
       (v) =>
         v.tournament?.round === round &&
-        v.tournament.standings.some((r: any) => r.gained !== null) &&
+        v.tournament.standings.some((r) => r.gained !== null) &&
         (v.tournament.nextIn !== null || v.tournament.finished),
     );
     while (game.phase !== "ended") {
@@ -1596,8 +1583,8 @@ async function teamCupChecks() {
     if (round === 1) {
       check(
         "the standings have one row per team, naming both members",
-        rows.length === 2 && rows.every((r: any) => r.playerIds.length === 2 && r.names.length === 2),
-        rows.map((r: any) => r.names.join(" & ")).join(" / "),
+        rows.length === 2 && rows.every((r) => r.playerIds.length === 2 && r.names.length === 2),
+        rows.map((r) => r.names.join(" & ")).join(" / "),
       );
       check(
         "and the round is paid per team: 5 to the winners, 3 to the pair behind",
@@ -1605,7 +1592,7 @@ async function teamCupChecks() {
           at(rows, 0).points === 5 &&
           at(rows, 0).gained === 5 &&
           at(rows, 1).points === 3,
-        rows.map((r: any) => `${r.points}`).join(" / "),
+        rows.map((r) => `${r.points}`).join(" / "),
       );
     }
     if (round < 3) {
@@ -1614,10 +1601,11 @@ async function teamCupChecks() {
       if (!skipped.ok) throw new Error(`could not deal round ${round + 1}: ${skipped.error}`);
     }
   }
-  const t = lastTable.tournament;
+  const table = must(lastTable, "the final room update");
+  const t = must(table.tournament, "the final cup");
   check(
     "two teammates level at the top call no decider",
-    t.finished === true && t.decider === false,
+    t.finished && !t.decider,
     `finished ${t.finished}, decider ${t.decider}`,
   );
   check(
@@ -1626,10 +1614,10 @@ async function teamCupChecks() {
   );
   check(
     "with the same points banked for each of them",
-    t.standings[0].points === 15 && t.standings[1].points === 9,
-    t.standings.map((r: any) => r.points).join(" / "),
+    at(t.standings, 0).points === 15 && at(t.standings, 1).points === 9,
+    t.standings.map((r) => r.points).join(" / "),
   );
-  const winsFor = lastTable.players.filter((p: any) => coralIds.includes(p.id)).map((p: any) => p.wins);
+  const winsFor = table.players.filter((p) => coralIds.includes(p.id)).map((p) => p.wins);
   check("both of them take a trophy", winsFor.join() === "1,1", winsFor.join());
 
   for (const s of all) s.disconnect();
@@ -1739,7 +1727,7 @@ async function clockChecks() {
   const clock = must(gs.game.clock);
   check(
     "both clocks are set to the control",
-    clock?.remaining.every((m: number) => m === 300_000),
+    clock.remaining.every((m) => m === 300_000),
   );
   check("the opener holds the clock", clock.running === gs.game.currentTurn);
   // Nobody can play through the wheel, so nobody pays for it either.
@@ -1972,8 +1960,8 @@ async function freePassChecks() {
   check(
     "four opening circles are down",
     game.phase === "playing",
-    `phase ${game.phase}, seats ${game.players.map((p: any) => p.status).join("/")}, ` +
-      `placed ${game.players.filter((p: any) => p.hasPlaced).length}`,
+    `phase ${game.phase}, seats ${game.players.map((p) => p.status).join("/")}, ` +
+      `placed ${game.players.filter((p) => p.hasPlaced).length}`,
   );
 
   // --- walking out on your own turn ---
@@ -2026,7 +2014,7 @@ async function freePassChecks() {
   check(
     "a second drop can take the seat back, but stays out of this game",
     reclaimed.ok &&
-      reclaimed.restored === false &&
+      !reclaimed.restored &&
       at(must(reclaimed.game).players, dropper).status === "abandoned" &&
       must(reclaimed.game).currentTurn !== dropper,
     reclaimed.ok
@@ -2074,7 +2062,7 @@ async function staleGraceChecks() {
       for (const s of entries.map((e) => e.sock)) s.disconnect();
       continue; // the host drew the opening seat; deal again
     }
-    const hostSeat: number = game.players.findIndex((p: any) => p.id === made.playerId);
+    const hostSeat: number = game.players.findIndex((p) => p.id === made.playerId);
     const opener = 0;
 
     // Openings sit three steps apart, so nobody's circle can be taken on the
@@ -2084,7 +2072,10 @@ async function staleGraceChecks() {
     // both circles the host's opening burst leaves behind. Three taps to carry
     // it to four, and that blast takes them both at once. The third player opens
     // in the far corner and is never involved.
-    const third = [0, 1, 2].find((s) => s !== hostSeat && s !== opener)!;
+    const third = must(
+      [0, 1, 2].find((s) => s !== hostSeat && s !== opener),
+      "a third seat",
+    );
     const spot: Record<number, { r: number; c: number }> = {
       [opener]: { r: 2, c: 1 },
       [hostSeat]: { r: 0, c: 0 },
@@ -2191,7 +2182,7 @@ async function staleGraceChecks() {
     // A fresh game opens on a fresh draw, which nothing may be played over.
     await drawOver();
     const played = await emitAck(mover, "game:move", { r: 2, c: 3 });
-    check("and which can actually be played", played.ok, played.error ?? "");
+    check("and which can actually be played", played.ok, played.error);
 
     for (const s of [...socks, dee]) s.disconnect();
     return;
@@ -2222,7 +2213,7 @@ async function abortChecks() {
   // It is the host's game to call off and nobody else's, and a refusal must
   // leave the game exactly where it was rather than half torn down.
   const notHost = await emitAck(bea, "game:abort");
-  check("a player cannot abort the game", !notHost.ok, notHost.error ?? "");
+  check("a player cannot abort the game", !notHost.ok, notHost.error);
   check(
     "and the game they could not stop is still running",
     (await emitAck(bea, "room:lookup", { code })).status === "ingame",
@@ -2245,7 +2236,7 @@ async function abortChecks() {
   }
   check("every seat has placed", game.phase === "playing");
   const late = await emitAck(host, "game:abort");
-  check("the host cannot abort once the last opening is down", !late.ok, late.error ?? "");
+  check("the host cannot abort once the last opening is down", !late.ok, late.error);
   check("and the game goes on", (await emitAck(bea, "room:lookup", { code })).status === "ingame");
 
   host.disconnect();
@@ -2281,7 +2272,7 @@ async function abortChecks() {
   const watcherTold = waitFor(watcher, "room:aborted");
   const cidLobby = waitFor(cid, "room:update", (v) => v.status === "lobby");
   const aborted = await emitAck(boss, "game:abort");
-  check("the host aborts a game still being placed", aborted.ok, aborted.error ?? "");
+  check("the host aborts a game still being placed", aborted.ok, aborted.error);
   await cidTold;
   check("the other player is told why their board vanished", true);
   await watcherTold;
@@ -2292,7 +2283,7 @@ async function abortChecks() {
   // game as a phantom, and a phantom in seat 0 is a board nothing can free.
   check(
     "and the seat nobody was sitting in is gone",
-    lobby.players.length === 2 && !lobby.players.some((p: any) => p.id === deeJoin.playerId),
+    lobby.players.length === 2 && !lobby.players.some((p) => p.id === deeJoin.playerId),
   );
   await sleep(100);
   check("the host is not told what they just did", !bossToldOwnAbort);
@@ -2301,7 +2292,7 @@ async function abortChecks() {
   // born already held up for a player who is not even in it.
   const nextP = waitFor(cid, "game:started");
   const restart = await emitAck(boss, "game:start");
-  check("a fresh game starts straight away", restart.ok, restart.error ?? "");
+  check("a fresh game starts straight away", restart.ok, restart.error);
   const next = (await nextP).game;
   check("dealt only to the players still there", next.players.length === 2);
   const { socks: nextSocks } = seating(next, [
@@ -2310,7 +2301,7 @@ async function abortChecks() {
   ]);
   await drawOver();
   const played = await emitAck(at(nextSocks, 0), "game:move", quietMove(next, 0));
-  check("and it is a game that can actually be played", played.ok, played.error ?? "");
+  check("and it is a game that can actually be played", played.ok, played.error);
 
   for (const s of [boss, cid, dee, watcher]) s.disconnect();
 }
@@ -2342,7 +2333,7 @@ async function kickChecks() {
   const startedP = waitFor(host, "game:started");
   await emitAck(host, "game:start");
   const game = (await startedP).game;
-  const beaSeat: number = game.players.findIndex((p: any) => p.id === beaJoin.playerId);
+  const beaSeat: number = game.players.findIndex((p) => p.id === beaJoin.playerId);
   await drawOver();
 
   // Bea drops. Her first of the game, so the room holds everything for her.
@@ -2367,7 +2358,7 @@ async function kickChecks() {
   // between her and her old chair.
   const bea2 = io(URL);
   const back = await emitAck(bea2, "room:rejoin", { code, token: beaJoin.token });
-  check("a kicked player cannot take their seat back", !back.ok, back.error ?? "rejoin succeeded");
+  check("a kicked player cannot take their seat back", !back.ok, back.ok ? "rejoin succeeded" : back.error);
 
   const watcher = io(URL);
   const view = await emitAck(watcher, "room:spectate", { code });
@@ -2416,7 +2407,7 @@ async function movedOnRound(rounds: number | null, names: [string, string, strin
   await emitAck(host, "game:start");
   let game = (await startedP).game;
   const { socks, tokens } = seating(game, entries);
-  const seatOf = (id: string) => game.players.findIndex((p: any) => p.id === id);
+  const seatOf = (id: string) => game.players.findIndex((p) => p.id === id);
   const hostSeat = seatOf(made.playerId);
   const outSeat = seatOf(outJoin.playerId);
   const restSeat = seatOf(restJoin.playerId);
@@ -2487,15 +2478,15 @@ async function cupReturnChecks() {
   console.log("\n  ..  coming back to a cup round that moved on");
   const r = await movedOnRound(3, ["Hana", "Gus", "Ida"]);
 
-  check("a player the round moved on without is let back into their seat", r.ret.ok, r.ret.error ?? "");
+  check("a player the round moved on without is let back into their seat", r.ret.ok, r.ret.error);
   check(
     "in their own chair, still out of the round",
-    r.ret.ok && r.ret.restored === false && at(must(r.ret.game).players, r.outSeat).status !== "active",
+    r.ret.ok && !r.ret.restored && at(must(r.ret.game).players, r.outSeat).status !== "active",
     r.ret.ok ? `${at(must(r.ret.game).players, r.outSeat).status}, restored ${r.ret.restored}` : "",
   );
   check(
     "and the table is told they are connected again",
-    r.ret.ok && r.ret.room.players.find((p: any) => p.id === r.outId)?.connected === true,
+    r.ret.ok && r.ret.room.players.find((p) => p.id === r.outId)?.connected === true,
   );
 
   // The round ends: Ida walks out, leaving the host the last one standing.
@@ -2509,18 +2500,18 @@ async function cupReturnChecks() {
   const dealtP = waitFor(r.back, "game:started");
   const tableP = waitFor(r.host, "room:update", (v) => v.tournament?.round === 2);
   const skipped = await emitAck(r.host, "game:nextRound");
-  check("the host deals the next round", skipped.ok, skipped.error ?? "");
+  check("the host deals the next round", skipped.ok, skipped.error);
   const next = (await dealtP).game;
   check(
     "and the player who came back is dealt into it",
-    next.players.some((p: any) => p.id === r.outId),
-    next.players.map((p: any) => p.name).join(", "),
+    next.players.some((p) => p.id === r.outId),
+    next.players.map((p) => p.name).join(", "),
   );
   const table = await tableP;
-  const row = must(table.tournament).standings.find((s: any) => s.playerIds.includes(r.outId));
-  check("the cup never struck them out", row !== undefined && row.gone === false);
+  const row = must(table.tournament).standings.find((s) => s.playerIds.includes(r.outId));
+  check("the cup never struck them out", row !== undefined && !row.gone);
   // The one who chose to go is a different matter, and still gone for good.
-  const walker = must(table.tournament).standings.find((s: any) => !s.playerIds.includes(r.outId) && s.gone);
+  const walker = must(table.tournament).standings.find((s) => !s.playerIds.includes(r.outId) && s.gone);
   check("unlike the one who walked out", walker !== undefined);
 
   for (const s of r.all) s.disconnect();
@@ -2535,10 +2526,10 @@ async function singleGameReturnChecks() {
   console.log("\n  ..  the same return in a single game");
   const r = await movedOnRound(null, ["Jo", "Kit", "Lev"]);
 
-  check("a single game lets them back in too", r.ret.ok, r.ret.error ?? "");
+  check("a single game lets them back in too", r.ret.ok, r.ret.error);
   check(
     "out of the game, in their own chair",
-    r.ret.ok && r.ret.restored === false && at(must(r.ret.game).players, r.outSeat).status !== "active",
+    r.ret.ok && !r.ret.restored && at(must(r.ret.game).players, r.outSeat).status !== "active",
     r.ret.ok ? `${at(must(r.ret.game).players, r.outSeat).status}, restored ${r.ret.restored}` : "",
   );
 
@@ -2551,8 +2542,8 @@ async function singleGameReturnChecks() {
   const lobby = await lobbyP;
   check(
     "and they go back to the lobby with everybody else",
-    lobby.players.some((p: any) => p.id === r.outId),
-    lobby.players.map((p: any) => p.name).join(", "),
+    lobby.players.some((p) => p.id === r.outId),
+    lobby.players.map((p) => p.name).join(", "),
   );
 
   for (const s of r.all) s.disconnect();
@@ -2619,7 +2610,7 @@ async function portChecks() {
   await new Promise((r) => squatter.close(r));
 }
 
-main().catch((err) => {
-  console.error("E2E ERROR:", err.message);
+main().catch((err: unknown) => {
+  console.error("E2E ERROR:", err instanceof Error ? err.message : err);
   process.exit(1);
 });

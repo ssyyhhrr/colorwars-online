@@ -1,5 +1,11 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { io, type Socket } from "socket.io-client";
+import { io as connect, type Socket as AnySocket } from "socket.io-client";
+import { must } from "../shared/at";
+import type { ClientToServerEvents, CreateReply, ServerToClientEvents } from "../shared/protocol";
+import type { GameStarted } from "../shared/types";
+
+type Socket = AnySocket<ServerToClientEvents, ClientToServerEvents>;
+const io = (url: string, opts: Parameters<typeof connect>[1]): Socket => connect(url, opts);
 import { REVEAL_TOTAL_MS } from "../shared/timing";
 
 /**
@@ -88,9 +94,9 @@ test("the draw ends on schedule when the seat it drew walks out", async ({ brows
   sockets.push(host);
   await new Promise<void>((r) => host.on("connect", () => r()));
 
-  const made: any = await new Promise((r) => host.emit("room:create", { name: "Hosty" }, r));
-  expect(made.ok, "the room should be created").toBe(true);
-  const code: string = made.code;
+  const made = await new Promise<CreateReply>((r) => host.emit("room:create", { name: "Hosty" }, r));
+  if (!made.ok) throw new Error(`the room should be created: ${made.error}`);
+  const code = made.code;
 
   // Two watchers, so that whichever seat is drawn there is always one left to
   // watch from — including when the draw lands on a watcher itself.
@@ -101,11 +107,11 @@ test("the draw ends on schedule when the seat it drew walks out", async ({ brows
     await timeTheDraw(w.page);
   }
 
-  const startedP: Promise<any> = new Promise((r) => host.once("game:started", r));
+  const startedP = new Promise<GameStarted>((r) => host.once("game:started", r));
   await new Promise((r) => host.emit("game:start", r));
   const started = await startedP;
-  const drawn: number = started.game.currentTurn;
-  const names: string[] = started.game.players.map((p: any) => p.name);
+  const drawn = started.game.currentTurn;
+  const names = started.game.players.map((p) => p.name);
   const drawnName = names[drawn];
 
   // Whoever was drawn is the one who walks out; anybody else can watch.
@@ -125,7 +131,7 @@ test("the draw ends on schedule when the seat it drew walks out", async ({ brows
   const life = await drawLifetime(watcher.page);
   expect(life, `${watcher.name} should have seen the draw come and go`).not.toBeNull();
   expect(
-    life!,
+    must(life, "the draw's lifetime"),
     `the draw ran for ${life}ms after ${drawnName} left at ${LEAVE_AT_MS}ms; ` +
       `the server stopped holding the clocks at ${REVEAL_TOTAL_MS}ms`,
   ).toBeLessThan(REVEAL_TOTAL_MS + TOLERANCE_MS);

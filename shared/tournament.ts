@@ -47,7 +47,7 @@ export function isRoundCount(v: unknown): v is number {
  * 1st.
  */
 export function placesInRound(state: GameState): number[] {
-  const places = new Array(state.teams.length).fill(0);
+  const places = new Array<number>(state.teams.length).fill(0);
   let remaining = state.teams.length;
   for (const group of state.knockouts) {
     const place = remaining - group.length + 1;

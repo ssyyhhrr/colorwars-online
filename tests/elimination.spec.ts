@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { at } from "../shared/at";
+import { must } from "../shared/at";
 
 /**
  * Two real browsers, one real room, and a recorded line of play that is known to
@@ -38,7 +39,7 @@ interface Fixture {
   };
 }
 
-const fixture: Fixture = JSON.parse(readFileSync(join(here, "elimination-line.json"), "utf8"));
+const fixture = JSON.parse(readFileSync(join(here, "elimination-line.json"), "utf8")) as Fixture;
 
 /** Two players, so a 5x5 board — see `gridSizeFor`. */
 const SIZE = 5;
@@ -80,9 +81,7 @@ async function watchChips(page: Page): Promise<void> {
     const chips = document.querySelector(".chips");
     if (!chips) throw new Error("no chips row on screen");
     const snap = () => ({
-      counts: Array.from(chips.querySelectorAll(".chip-count")).map((el) =>
-        Number((el.textContent ?? "").trim()),
-      ),
+      counts: Array.from(chips.querySelectorAll(".chip-count")).map((el) => Number(el.textContent.trim())),
       out: Array.from(chips.children).flatMap((chip, i) =>
         chip.classList.contains("eliminated") ? [i] : [],
       ),
@@ -138,10 +137,12 @@ test("the chips step with the waves and grey on the one that empties a seat", as
   const guest = await openHome(browser, "Guesty");
 
   await host.page.getByRole("button", { name: "Create a room" }).click();
-  const code = ((await host.page.locator(".room-code").innerText()).match(/[A-Z0-9]{4}/) ?? [])[0];
-  expect(code, "the lobby should show a four-character room code").toBeTruthy();
+  const code = must(
+    /[A-Z0-9]{4}/.exec(await host.page.locator(".room-code").innerText())?.[0],
+    "a four-character room code in the lobby",
+  );
 
-  await guest.page.locator(".code-input").fill(code!);
+  await guest.page.locator(".code-input").fill(code);
   await guest.page.getByRole("button", { name: "Join", exact: true }).click();
   await expect(guest.page.locator(".player-list li")).toHaveCount(2);
 
@@ -172,9 +173,8 @@ test("the chips step with the waves and grey on the one that empties a seat", as
     // replay, and its chips are nobody's business.
     if (n === decider.afterMove) for (const page of pages) await watchChips(page);
 
-    const mover = bySeat.get(seat);
-    expect(mover, `no browser holds seat ${seat}`).toBeTruthy();
-    await playMove(mover!, r, c);
+    const mover = must(bySeat.get(seat), `a browser in seat ${seat}`);
+    await playMove(mover, r, c);
   }
 
   // The knockout, and then the board coming free behind it — so the trail is

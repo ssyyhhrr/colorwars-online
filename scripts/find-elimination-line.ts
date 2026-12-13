@@ -127,10 +127,10 @@ function fixtureFrom(random: () => number): Fixture | null {
     // the deciding one can be played out again beat by beat.
     const before = cloneGrid(state.grid);
     const outcome = applyMove(state, seat, r, c);
-    if (!outcome.ok || !outcome.tap) {
+    if (!outcome.ok) {
       throw new Error(`the search played an illegal move: ${outcome.error}`);
     }
-    const steps = outcome.steps ?? [];
+    const steps = outcome.steps;
     moves.push([seat, r, c]);
     if (!isEnded(state)) continue;
 

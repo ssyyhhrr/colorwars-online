@@ -29,6 +29,7 @@ import { fileURLToPath } from "node:url";
 import { applyMove, createGame, isEnded, placementBlocked } from "../shared/game";
 import type { Callout, GameState } from "../shared/types";
 import { at, cellAt } from "../shared/at";
+import { must } from "../shared/at";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = join(root, "tests", "callout-line.json");
@@ -93,7 +94,7 @@ function playout(random: () => number): Playout {
     const outcome = applyMove(state, seat, r, c);
     if (!outcome.ok) throw new Error(`the search played an illegal move: ${outcome.error}`);
     moves.push([seat, r, c]);
-    for (const callout of outcome.callouts ?? []) {
+    for (const callout of outcome.callouts) {
       thrown.push({ afterMove: moves.length, callout });
     }
   }
@@ -126,7 +127,7 @@ function fixtureFrom({ moves, thrown }: Playout) {
   const fizzle = thrown.find((t) => t.callout.kind === "not-enough" && t.afterMove <= bangAt);
   if (!fizzle) return null;
 
-  const run = bangRuns.get(bangAt)!;
+  const run = must(bangRuns.get(bangAt), `the BANG run ending at move ${bangAt}`);
   const expect: Expectation[] = [
     {
       afterMove: comeback.afterMove,

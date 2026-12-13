@@ -1,4 +1,4 @@
-# Every push: typecheck, build, the server suite and the browser tests in Chromium; then the
+# Every push: format, lint, typecheck, build, the server suite and the browser tests in Chromium; then the
 # Docker image is built, smoke-tested, and published to Docker Hub from main.
 name: CI
 

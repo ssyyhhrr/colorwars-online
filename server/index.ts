@@ -92,7 +92,7 @@ listenWithFallback(httpServer, {
     // point the Vite proxy at it.
     if (process.env["COLORWARS_ANNOUNCE_PORT"] === "1") console.log(`COLORWARS_PORT=${port}`);
   })
-  .catch((err: Error) => {
-    console.error(err.message);
+  .catch((err: unknown) => {
+    console.error(err instanceof Error ? err.message : err);
     process.exit(1);
   });

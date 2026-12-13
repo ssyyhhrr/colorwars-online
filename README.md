@@ -133,7 +133,7 @@ To run it locally you need Node.js 24 or newer:
 ```sh
 npm ci
 npm run dev    # http://localhost:5173, with the game server behind it
-npm test       # typecheck, build, the server suite and the browser tests
+npm test       # format, lint, typecheck, build, the server suite and the browser tests
 ```
 
 The browser tests need `npx playwright install --with-deps chromium` once. `npm run build && npm start` serves the production build on port 3001, and `npm run screenshot` redraws the pictures above.

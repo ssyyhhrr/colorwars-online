@@ -16,3 +16,13 @@ export function at<T>(items: readonly T[], index: number): T {
 export function cellAt<T>(grid: readonly (readonly T[])[], r: number, c: number): T {
   return at(at(grid, r), c);
 }
+
+/**
+ * A value the caller has every reason to expect is there: the clock in a timed
+ * game, the browser sitting in a seat. If it is not, this stops with a name for
+ * what was missing rather than letting `undefined` run on.
+ */
+export function must<T>(value: T | null | undefined, what = "a value"): T {
+  if (value === null || value === undefined) throw new Error(`expected ${what}, got ${String(value)}`);
+  return value;
+}

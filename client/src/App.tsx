@@ -75,7 +75,10 @@ const VOLUME_KEYS = new Set([
  * Messages waiting for the pill at the top of the screen, oldest first, and
  * whether the one on screen is currently fading out.
  */
-type ToastState = { queue: string[]; leaving: boolean };
+interface ToastState {
+  queue: string[];
+  leaving: boolean;
+}
 
 interface Session {
   code: string;
@@ -105,7 +108,7 @@ function storeSeats(seats: Seats): void {
 
 /** Every seat still worth remembering, keyed by room code. */
 function loadSeats(): Seats {
-  let raw: unknown = null;
+  let raw: unknown;
   try {
     raw = JSON.parse(localStorage.getItem(SEATS_KEY) ?? "null");
   } catch {
@@ -165,9 +168,8 @@ function saveSession(s: Session): void {
 function clearSessionFor(code: string | null | undefined): void {
   if (!code) return;
   const seats = loadSeats();
-  if (!seats[code]) return;
-  delete seats[code];
-  storeSeats(seats);
+  if (!(code in seats)) return;
+  storeSeats(Object.fromEntries(Object.entries(seats).filter(([held]) => held !== code)));
 }
 
 /** The shareable form of a room: visiting it joins the lobby or watches the game. */
@@ -360,9 +362,10 @@ export default function App() {
       setSettledSeq(seq);
       if (seq !== showingRef.current) return;
       showingRef.current = 0;
-      while (showingRef.current === 0 && heldBackRef.current.length > 0) {
-        const { update, at } = heldBackRef.current.shift()!;
-        applyUpdate(update, Date.now() - at);
+      while (showingRef.current === 0) {
+        const next = heldBackRef.current.shift();
+        if (!next) break;
+        applyUpdate(next.update, Date.now() - next.at);
       }
     },
     [applyUpdate],
@@ -511,20 +514,20 @@ export default function App() {
   const spectate = useCallback(
     (code: string, note?: string) => {
       socket.emit("room:spectate", { code }, (res) => {
-        if (!res?.ok) {
+        if (!res.ok) {
           // There is nothing to watch. Home, rather than a toast over whatever
           // this tab happened to be showing — which after a sleeping phone is a
           // board from a room the server has since torn down.
-          return resetToHome(res?.error ?? "Could not watch that game");
+          return resetToHome(res.error);
         }
         setPlayerId("");
         setRoom(res.room);
         setHostId(res.hostId);
         setGame(res.game);
         setDealSeq((n) => n + 1);
-        setPauses(res.pauses ?? []);
+        setPauses(res.pauses);
         clearMoves();
-        setHeldUntil(Date.now() + (res.heldFor ?? 0));
+        setHeldUntil(Date.now() + res.heldFor);
         setReveal(null);
         setSpectating(true);
         spectatingRef.current = true;
@@ -545,7 +548,7 @@ export default function App() {
   const rejoinSeat = useCallback(
     (session: Session, onGone: (error?: string) => void) => {
       socket.emit("room:rejoin", { code: session.code, token: session.token }, (res) => {
-        if (!res?.ok) {
+        if (!res.ok) {
           // Another tab holds the seat, and has answered the server to say so —
           // which is why there is nothing to retry here. A seat still held by a
           // connection nobody is behind is handed back rather than refused, so
@@ -555,13 +558,13 @@ export default function App() {
           // key to reclaiming it on its next reconnect, so it must survive this
           // tab — and this tab must not take a second seat in the same room
           // either.
-          if (res?.alreadyConnected) {
+          if (res.alreadyConnected) {
             setScreen((s) => (s === "home" ? s : "home"));
-            showToast(res.error ?? "Already connected in another tab");
+            showToast(res.error);
             return;
           }
           clearSessionFor(session.code);
-          onGone(res?.error);
+          onGone(res.error);
           return;
         }
         // Reclaimed, so it is the seat this browser was most recently in.
@@ -569,9 +572,9 @@ export default function App() {
         setPlayerId(res.playerId);
         setRoom(res.room);
         setHostId(res.room.hostId);
-        setPauses(res.pauses ?? []);
+        setPauses(res.pauses);
         clearMoves();
-        setHeldUntil(Date.now() + (res.heldFor ?? 0));
+        setHeldUntil(Date.now() + res.heldFor);
         setSpectating(false);
         spectatingRef.current = false;
         setInvite(null);
@@ -614,11 +617,11 @@ export default function App() {
         return;
       }
       socket.emit("room:join", { code, name }, (res) => {
-        if (!res?.ok) {
+        if (!res.ok) {
           // The room is real but play is under way — watch it instead of
           // bouncing off a "game already started" error.
-          if (res?.inProgress) return spectate(code, "Game in progress — you are watching");
-          return showToast(res?.error ?? "Could not join room");
+          if (res.inProgress) return spectate(code, "Game in progress — you are watching");
+          return showToast(res.error);
         }
         saveSession({ code: res.code, token: res.token, name });
         setPlayerId(res.playerId);
@@ -643,10 +646,10 @@ export default function App() {
     const code = urlRoomCode();
     if (code.length !== 4) return;
     socket.emit("room:lookup", { code }, (res) => {
-      if (!res?.ok) {
+      if (!res.ok) {
         // The code points at nothing, so neither does anything this tab is
         // still showing of it.
-        return resetToHome(res?.error ?? "Room not found");
+        return resetToHome(res.error);
       }
       if (res.status === "ingame") return spectate(code, "Game in progress — you are watching");
       const name = savedName();
@@ -719,11 +722,11 @@ export default function App() {
         const joinFresh = () => {
           const name = savedName();
           socket.emit("room:join", { code: view.code, name }, (res) => {
-            if (!res?.ok) {
+            if (!res.ok) {
               // No seat for them (room filled up). Step out of the broadcast
               // channel too, or the next game would drag this screen along.
               socket.emit("room:leave");
-              resetToHome(res?.error ?? "Could not join the next game");
+              resetToHome(res.error);
               return;
             }
             takeSeat(res, res.token, name);
@@ -740,10 +743,10 @@ export default function App() {
           return;
         }
         socket.emit("room:rejoin", { code: view.code, token: held.token }, (res) => {
-          if (res?.ok) return takeSeat(res, held.token, held.name);
-          if (res?.alreadyConnected) {
+          if (res.ok) return takeSeat(res, held.token, held.name);
+          if (res.alreadyConnected) {
             socket.emit("room:leave");
-            resetToHome(res.error ?? "Already connected in another tab");
+            resetToHome(res.error);
             return;
           }
           // That seat is gone, so the memory of it is too.
@@ -772,7 +775,7 @@ export default function App() {
       clearMoves();
       // Set rather than extended: a board dealt now owns its own wheel, and
       // whatever the round before it was still holding died with it.
-      setHeldUntil(Date.now() + (payload.heldFor ?? 0));
+      setHeldUntil(Date.now() + payload.heldFor);
       // Only on the event itself, so someone rejoining a game in progress is
       // not shown a draw that happened without them. The landing point rides
       // along with it, so every player's wheel stops in the same place.
@@ -869,7 +872,7 @@ export default function App() {
 
   const createRoom = (name: string) => {
     socket.emit("room:create", { name }, (res) => {
-      if (!res?.ok) return showToast(res?.error ?? "Could not create room");
+      if (!res.ok) return showToast(res.error);
       saveSession({ code: res.code, token: res.token, name });
       setPlayerId(res.playerId);
       setRoom(res.room);
@@ -881,13 +884,13 @@ export default function App() {
 
   const startGame = () => {
     socket.emit("game:start", (res) => {
-      if (!res?.ok) showToast(res?.error ?? "Could not start the game");
+      if (!res.ok) showToast(res.error);
     });
   };
 
   const makeMove = (r: number, c: number) => {
     socket.emit("game:move", { r, c }, (res) => {
-      if (!res?.ok && res?.error) showToast(res.error);
+      if (!res.ok) showToast(res.error);
     });
   };
 
@@ -897,37 +900,37 @@ export default function App() {
   // two players reaching for the same one never both appear to have won it.
   const chooseColor = (color: number) => {
     socket.emit("room:color", { color }, (res) => {
-      if (!res?.ok) showToast(res?.error ?? "Could not change colour");
+      if (!res.ok) showToast(res.error);
     });
   };
 
   const chooseTimeControl = (id: string | null) => {
     socket.emit("room:timeControl", { id }, (res) => {
-      if (!res?.ok) showToast(res?.error ?? "Could not set the time control");
+      if (!res.ok) showToast(res.error);
     });
   };
 
   const chooseTournament = (rounds: number | null) => {
     socket.emit("room:tournament", { rounds }, (res) => {
-      if (!res?.ok) showToast(res?.error ?? "Could not set the tournament");
+      if (!res.ok) showToast(res.error);
     });
   };
 
   const chooseMapShape = (id: string) => {
     socket.emit("room:mapShape", { id }, (res) => {
-      if (!res?.ok) showToast(res?.error ?? "Could not set the map shape");
+      if (!res.ok) showToast(res.error);
     });
   };
 
   const chooseChaos = (on: boolean) => {
     socket.emit("room:chaos", { on }, (res) => {
-      if (!res?.ok) showToast(res?.error ?? "Could not set chaos mode");
+      if (!res.ok) showToast(res.error);
     });
   };
 
   const chooseTeams = (on: boolean) => {
     socket.emit("room:teams", { on }, (res) => {
-      if (!res?.ok) showToast(res?.error ?? "Could not set teams");
+      if (!res.ok) showToast(res.error);
     });
   };
 
@@ -937,7 +940,7 @@ export default function App() {
   // unless one is actually running, so a stale button does nothing.
   const nextRound = () => {
     socket.emit("game:nextRound", (res) => {
-      if (!res?.ok && res?.error) showToast(res.error);
+      if (!res.ok) showToast(res.error);
     });
   };
 
@@ -945,7 +948,7 @@ export default function App() {
   // line as well, so a stale button is refused rather than obeyed.
   const abortGame = () => {
     socket.emit("game:abort", (res) => {
-      if (!res?.ok) showToast(res?.error ?? "Could not abort the game");
+      if (!res.ok) showToast(res.error);
     });
   };
 

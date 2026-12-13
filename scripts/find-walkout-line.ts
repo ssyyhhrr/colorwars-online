@@ -119,10 +119,10 @@ function fixtureFrom(random: () => number): Fixture | null {
     const [r, c] = at(options, Math.floor(random() * options.length));
     const before = cloneGrid(state.grid);
     const outcome = applyMove(state, seat, r, c);
-    if (!outcome.ok || !outcome.tap) {
+    if (!outcome.ok) {
       throw new Error(`the search played an illegal move: ${outcome.error}`);
     }
-    const steps = outcome.steps ?? [];
+    const steps = outcome.steps;
     moves.push([seat, r, c]);
     if (steps.length < MIN_WAVES || isEnded(state)) continue;
 

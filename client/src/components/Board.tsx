@@ -488,9 +488,14 @@ export default function Board({
       // the board to come free.
       const byStep = new Map<number, Callout[]>();
       const onSettleCallouts: Callout[] = [];
-      for (const co of move.callouts ?? []) {
-        if (co.step === null) onSettleCallouts.push(co);
-        else (byStep.get(co.step) ?? byStep.set(co.step, []).get(co.step)!).push(co);
+      for (const co of move.callouts) {
+        if (co.step === null) {
+          onSettleCallouts.push(co);
+          continue;
+        }
+        const sameStep = byStep.get(co.step);
+        if (sameStep) sameStep.push(co);
+        else byStep.set(co.step, [co]);
       }
 
       /**
@@ -659,6 +664,10 @@ export default function Board({
       settle(true);
       timers.current.push(setTimeout(() => settle(false), left));
     }
+    // Only a new move or a new board starts this over. The callbacks and helpers
+    // it leaves out are fresh on every render, and re-running for them would
+    // restart a cascade part way across the board.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [moveEvent, game, myIndex, onCallout]);
 
   useEffect(() => clearTimers, []);
@@ -739,7 +748,10 @@ export default function Board({
       announced.current = true;
       onCell(premove.r, premove.c);
     }
-  }, [premove, grid, game, canPlay, settling, myIndex, myTeam, me]);
+    // onCell is a fresh closure from the parent on every render; this reacts to
+    // the board and the premove, not to that.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [premove, grid, game, blocked, myPhase, canPlay, settling, myIndex, myTeam, me]);
 
   /**
    * The board becoming yours. Not the moment the turn arrives, which can be a
@@ -766,6 +778,8 @@ export default function Board({
   const armed = premove !== null;
   useEffect(() => {
     onPremove?.(armed);
+    // Told when it changes, not every time the parent hands in a new callback.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [armed]);
 
   // Every square stays neutral except those held by the team currently
@@ -842,7 +856,7 @@ export default function Board({
     // the swallow lives; catching them here as well would close the bubble on
     // pointerdown and leave that handler unable to tell it should swallow.
     const away = (e: PointerEvent) => {
-      if (!(e.target as Element | null)?.closest?.(".cell:not(.void)")) setTip(null);
+      if (!(e.target instanceof Element && e.target.closest(".cell:not(.void)"))) setTip(null);
     };
     const esc = (e: KeyboardEvent) => {
       if (e.key === "Escape") setTip(null);
@@ -858,7 +872,7 @@ export default function Board({
   /** Pick this square for the next turn, or let it go if it is already picked. */
   const toggle = (r: number, c: number) =>
     setPremove((p) => {
-      if (p && p.r === r && p.c === c) return null;
+      if (p?.r === r && p.c === c) return null;
       const cell = game.grid[r]?.[c];
       return cell ? { r, c, owner: cell.owner, dots: cell.dots } : p;
     });
@@ -912,7 +926,7 @@ export default function Board({
           // theirs to choose, not whatever a cascade is passing through now.
           const premovable =
             canQueue && !clickable && targetable(game.grid[r]?.[c], myPhase, myTeam) && !shut;
-          const premoved = premove?.r === r && premove?.c === c;
+          const premoved = premove?.r === r && premove.c === c;
           // Whose it is: a team's in team mode, where a circle has no single
           // owner, and the player's otherwise — the same index there.
           const whose =
@@ -953,7 +967,7 @@ export default function Board({
                 // A drop is inert during play, so it has nothing to swallow:
                 // opening, swapping and closing all happen straight off the tap.
                 if (power) {
-                  setTip((t) => (t && t.r === r && t.c === c ? null : { r, c }));
+                  setTip((t) => (t?.r === r && t.c === c ? null : { r, c }));
                   return;
                 }
                 // Any other square with a bubble up: dismissal only. The move it
@@ -971,7 +985,7 @@ export default function Board({
                 } else if (premovable) toggle(r, c);
               }}
               aria-label={notes ? `${what} — ${notes}` : what}
-              aria-describedby={tipKind && tip && tip.r === r && tip.c === c ? "power-tip" : undefined}
+              aria-describedby={tipKind && tip?.r === r && tip.c === c ? "power-tip" : undefined}
             >
               {marked && lastColor && (
                 <span className="last-move" style={{ "--last": lastColor } as React.CSSProperties}>
@@ -990,14 +1004,12 @@ export default function Board({
               {owner != null && cell.dots > 0 && circleColor && (
                 <span
                   className="circle"
-                  style={
-                    {
-                      backgroundColor: circleColor,
-                      // Already at full size as the projectile, so its entry
-                      // animation has nothing left to do.
-                      ...(justLanded ? { "--enter-circle": "1" } : null),
-                    } as React.CSSProperties
-                  }
+                  style={{
+                    backgroundColor: circleColor,
+                    // Already at full size as the projectile, so its entry
+                    // animation has nothing left to do.
+                    ...(justLanded ? { "--enter-circle": "1" } : null),
+                  }}
                 >
                   {dotPositions(cell.dots).map((dot, i, all) => (
                     <span
@@ -1019,26 +1031,25 @@ export default function Board({
                 />
               )}
 
-              {burst &&
-                burst.dirs.map((dir) => (
-                  <span
-                    key={dir}
-                    className={`projectile ${dir}`}
-                    style={{ backgroundColor: burst.color, animationDuration: `${burst.flyMs}ms` }}
-                  >
-                    {/* Carries its dots, so what flies out is the finished
+              {burst?.dirs.map((dir) => (
+                <span
+                  key={dir}
+                  className={`projectile ${dir}`}
+                  style={{ backgroundColor: burst.color, animationDuration: `${burst.flyMs}ms` }}
+                >
+                  {/* Carries its dots, so what flies out is the finished
                         circle rather than a blank disc that grows them on
                         arrival. Full size and opacity from the outset, and as
                         many dots as this blast is about to deliver. */}
-                    {dotPositions(burst.times).map((dot, i, all) => (
-                      <span
-                        key={i}
-                        className="dot"
-                        style={dotStyle(dot, all.length, true) as React.CSSProperties}
-                      />
-                    ))}
-                  </span>
-                ))}
+                  {dotPositions(burst.times).map((dot, i, all) => (
+                    <span
+                      key={i}
+                      className="dot"
+                      style={dotStyle(dot, all.length, true) as React.CSSProperties}
+                    />
+                  ))}
+                </span>
+              ))}
             </button>
           );
         }),

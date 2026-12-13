@@ -214,9 +214,12 @@ const buffers = new Map<Sound, Promise<AudioBuffer | null>>();
 function audio(): AudioContext | null {
   if (ctx) return ctx;
   // Safari carried it under the old name for years, and still answers to it.
-  const Ctor =
-    window.AudioContext ??
-    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  // Typed as optional because neither is guaranteed, whatever lib.dom says.
+  const w = window as unknown as {
+    AudioContext?: typeof AudioContext;
+    webkitAudioContext?: typeof AudioContext;
+  };
+  const Ctor = w.AudioContext ?? w.webkitAudioContext;
   if (!Ctor) return null;
   ctx = new Ctor();
   master = ctx.createGain();

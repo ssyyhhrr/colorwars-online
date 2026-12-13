@@ -455,7 +455,7 @@ export default function Game({
     ? game.knockouts.filter((group) => group.every((s) => view?.out.includes(s) ?? false))
     : game.knockouts;
   const settled =
-    tournament && tournament.round === 1 && !tournament.decider
+    tournament?.round === 1 && !tournament.decider
       ? // `placesInRound` reads nothing but the seat count, the knockouts and the
         // phase, so this stands in for the state the board is showing.
         placesInRound({ ...game, knockouts: shownKnockouts, phase: shownEnded ? "ended" : "playing" })
@@ -674,7 +674,7 @@ export default function Game({
           moveEvent={moveEvent}
           heldUntil={heldUntil}
           myIndex={myIndex}
-          canPlay={!!myTurn}
+          canPlay={myTurn}
           onCell={onMove}
           onSettled={onSettled}
           onView={setView}
@@ -838,7 +838,7 @@ export default function Game({
                   // held back until the board has finished showing how it was
                   // earned. "In this room" is what stops a 1 reading as a broken
                   // lifetime stat.
-                  const winners = game.winner === null ? undefined : game.teams[game.winner];
+                  const winners = game.teams[game.winner];
                   const firstId = game.players[winners?.members[0] ?? -1]?.id;
                   const total = roomPlayers.find((p) => p.id === firstId)?.wins;
                   return total ? (

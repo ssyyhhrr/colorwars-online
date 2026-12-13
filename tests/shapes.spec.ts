@@ -66,8 +66,8 @@ function oneRegion(shapeId: string, size: number): boolean {
   if (!start) return false;
   const seen = new Set<string>([`${start[0]},${start[1]}`]);
   const queue: [number, number][] = [start];
-  while (queue.length > 0) {
-    const [r, c] = queue.pop()!;
+  for (let next = queue.pop(); next; next = queue.pop()) {
+    const [r, c] = next;
     for (const [dr, dc] of DIRS) {
       const nr = r + dr;
       const nc = c + dc;

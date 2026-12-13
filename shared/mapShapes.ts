@@ -142,8 +142,15 @@ export function mapShapeById(id: unknown): MapShape | null {
   return MAP_SHAPES.find((s) => s.id === id) ?? null;
 }
 
+/** The shape a room starts on, and what an unknown id falls back to. */
+function defaultShape(): MapShape {
+  const shape = mapShapeById(DEFAULT_SHAPE_ID);
+  if (!shape) throw new Error(`DEFAULT_SHAPE_ID ${DEFAULT_SHAPE_ID} is not in MAP_SHAPES`);
+  return shape;
+}
+
 export function mapShapeLabel(id: string): string {
-  return mapShapeById(id)?.label ?? mapShapeById(DEFAULT_SHAPE_ID)!.label;
+  return (mapShapeById(id) ?? defaultShape()).label;
 }
 
 const masks = new Map<string, boolean[][]>();
@@ -161,7 +168,7 @@ export function playableMask(id: string, size: number): boolean[][] {
   const key = `${id}:${size}`;
   const cached = masks.get(key);
   if (cached) return cached;
-  const shape = mapShapeById(id) ?? mapShapeById(DEFAULT_SHAPE_ID)!;
+  const shape = mapShapeById(id) ?? defaultShape();
   if (size < shape.minSize) {
     throw new Error(`${shape.label} cannot be dealt on a ${size}-wide board`);
   }
