@@ -2,7 +2,8 @@
 //   PORT=3101 npm start        (PowerShell: $env:PORT='3101'; npm start)
 //   npm run e2e
 import { createServer } from "node:http";
-import { io, Socket } from "socket.io-client";
+import { io as connect, type Socket as AnySocket } from "socket.io-client";
+import type { ClientToServerEvents, ServerToClientEvents } from "../shared/protocol";
 import { EFFECT_MS, REVEAL_TOTAL_MS, moveShowMs } from "../shared/timing";
 import type { MoveDeps } from "../shared/game";
 import {
@@ -19,38 +20,86 @@ import { MAP_SHAPES, isPlayable } from "../shared/mapShapes";
 import type { PowerUpKind } from "../shared/powerups";
 import type { GameState } from "../shared/types";
 import { listenWithFallback } from "../server/port";
+import { at, cellAt } from "../shared/at";
 
 // Point at a running server, or at the Vite dev server to exercise its proxy too.
-const URL = process.env.E2E_URL ?? "http://localhost:3101";
+const URL = process.env["E2E_URL"] ?? "http://localhost:3101";
 
-function emitAck(sock: Socket, event: string, payload?: unknown): Promise<any> {
+type Socket = AnySocket<ServerToClientEvents, ClientToServerEvents>;
+const io = (url: string): Socket => connect(url);
+
+/** The client events that are answered, and what each answers with. */
+type AckEvent = {
+  [E in keyof ClientToServerEvents]: Parameters<ClientToServerEvents[E]> extends [
+    ...unknown[],
+    (res: never) => void,
+  ]
+    ? E
+    : never;
+}[keyof ClientToServerEvents];
+type Reply<E extends AckEvent> =
+  Parameters<ClientToServerEvents[E]> extends [...unknown[], (res: infer R) => void] ? R : never;
+
+/**
+ * Every field any variant of a reply has, each typed as that field is when it
+ * is there. The checks read a reply's success fields straight after checking
+ * `ok`, as a test reads anything it has just asserted on: one that was refused
+ * has already failed a check, and reading on from it fails the run.
+ */
+type Flat<U> = {
+  [K in U extends unknown ? keyof U : never]: Exclude<
+    U extends unknown ? (K extends keyof U ? U[K] : never) : never,
+    undefined
+  >;
+};
+
+/**
+ * Send an event and wait for its answer. The payload is deliberately untyped:
+ * half of what these checks send is what a well-behaved client never would,
+ * to see the server refuse it.
+ */
+function emitAck<E extends AckEvent>(sock: Socket, event: E, payload?: unknown): Promise<Flat<Reply<E>>> {
+  const raw = sock as unknown as AnySocket;
   return new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error(`ack timeout: ${event}`)), 5000);
-    if (payload === undefined) {
-      sock.emit(event, (res: any) => {
-        clearTimeout(t);
-        resolve(res);
-      });
-    } else {
-      sock.emit(event, payload, (res: any) => {
-        clearTimeout(t);
-        resolve(res);
-      });
-    }
+    const done = (res: Flat<Reply<E>>) => {
+      clearTimeout(t);
+      resolve(res);
+    };
+    if (payload === undefined) raw.emit(event, done);
+    else raw.emit(event, payload, done);
   });
 }
 
-function waitFor(sock: Socket, event: string, pred: (p: any) => boolean = () => true): Promise<any> {
+type Payload<E extends keyof ServerToClientEvents> = Parameters<ServerToClientEvents[E]>[0];
+
+function waitFor<E extends keyof ServerToClientEvents>(
+  sock: Socket,
+  event: E,
+  pred: (p: Payload<E>) => boolean = () => true,
+): Promise<Payload<E>> {
+  const raw = sock as unknown as AnySocket;
+  const name: string = event;
   return new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error(`event timeout: ${event}`)), 6000);
-    const handler = (payload: any) => {
+    const handler = (payload: Payload<E>) => {
       if (!pred(payload)) return;
       clearTimeout(t);
-      sock.off(event, handler);
+      raw.off(name, handler);
       resolve(payload);
     };
-    sock.on(event, handler);
+    raw.on(name, handler);
   });
+}
+
+/**
+ * Something the check has every reason to expect is there — the clock in a
+ * timed game, the move on a move update. If it is not, the run stops here
+ * with a name for what was missing.
+ */
+function must<T>(value: T | null | undefined, what = "a value"): T {
+  if (value === null || value === undefined) throw new Error(`expected ${what}, got ${String(value)}`);
+  return value;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -67,7 +116,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * early.
  */
 const SETTLE_MARGIN_MS = 150;
-const boardFree = (u: any) => sleep(moveShowMs(u?.move?.steps?.length ?? 0) + SETTLE_MARGIN_MS);
+const boardFree = (u?: { move?: { steps: unknown[] } }) =>
+  sleep(moveShowMs(u?.move?.steps.length ?? 0) + SETTLE_MARGIN_MS);
 const drawOver = () => sleep(REVEAL_TOTAL_MS + SETTLE_MARGIN_MS);
 
 /**
@@ -78,11 +128,11 @@ const drawOver = () => sleep(REVEAL_TOTAL_MS + SETTLE_MARGIN_MS);
  * rule, and a square inside somebody's diamond is refused rather than merely
  * unwise.
  */
-function quietMove(game: any, seat: number): { r: number; c: number } {
+function quietMove(game: GameState, seat: number): { r: number; c: number } {
   const options: { r: number; c: number; rank: number }[] = [];
   for (let r = 0; r < game.size; r++) {
     for (let c = 0; c < game.size; c++) {
-      const cell = game.grid[r][c];
+      const cell = cellAt(game.grid, r, c);
       if (game.phase === "placement") {
         // Openings must be three steps apart and off the middle now, so an
         // unplayable square is not merely a poor choice — the server will not
@@ -99,7 +149,7 @@ function quietMove(game: any, seat: number): { r: number; c: number } {
   }
   options.sort((a, b) => a.rank - b.rank);
   if (!options.length) throw new Error(`no legal move for seat ${seat}`);
-  return { r: options[0].r, c: options[0].c };
+  return { r: at(options, 0).r, c: at(options, 0).c };
 }
 
 /**
@@ -111,12 +161,16 @@ function quietMove(game: any, seat: number): { r: number; c: number } {
  * `playerId` naming the seat and the `token` that reclaims it.
  */
 function seating(
-  game: any,
+  game: GameState,
   entries: { sock: Socket; playerId: string; token: string }[],
 ): { socks: Socket[]; tokens: string[] } {
   const byId = new Map(entries.map((e) => [e.playerId, e]));
-  const seats = game.players.map((p: any) => byId.get(p.id)!);
-  return { socks: seats.map((e: any) => e.sock), tokens: seats.map((e: any) => e.token) };
+  const seats = game.players.map((p) => {
+    const seat = byId.get(p.id);
+    if (!seat) throw new Error(`nobody was seated as ${p.id}`);
+    return seat;
+  });
+  return { socks: seats.map((e) => e.sock), tokens: seats.map((e) => e.token) };
 }
 
 let failures = 0;
@@ -163,7 +217,7 @@ function placementRuleChecks() {
     );
     check(
       `${size}x${size}: and the refusal leaves the board and the turn alone`,
-      game.grid[mid][mid].owner === null && game.currentTurn === 0,
+      cellAt(game.grid, mid, mid).owner === null && game.currentTurn === 0,
     );
     // Same call the board builds its dimmed set from, so the square greys out
     // without the client knowing the rule.
@@ -290,7 +344,7 @@ function chaosRuleChecks() {
     return game;
   }
   const put = (game: GameState, r: number, c: number, owner: number, dots: number) => {
-    game.grid[r][c] = { owner, dots };
+    at(game.grid, r)[c] = { owner, dots };
   };
   /** One move by whoever is on turn, with the deps handed in. */
   const play = (game: GameState, r: number, c: number, deps: MoveDeps) =>
@@ -358,9 +412,12 @@ function chaosRuleChecks() {
   }
   packed.chaos!.nextDropIn = 1;
   const packedSeat = packed.currentTurn;
-  const mine = packed.grid.flatMap((row, r) =>
-    row.map((cell, c) => ({ r, c, cell })).filter((x) => x.cell.owner === packedSeat),
-  )[0];
+  const mine = must(
+    packed.grid.flatMap((row, r) =>
+      row.map((cell, c) => ({ r, c, cell })).filter((x) => x.cell.owner === packedSeat),
+    )[0],
+    "a circle of the mover's",
+  );
   const packedOut = applyMove(packed, packedSeat, mine.r, mine.c, { rand: scripted([]) });
   check("a full board skips its drop rather than forcing one", markers(packed).length === 0);
   check("and nothing is announced as having landed", packedOut.drop === undefined);
@@ -373,8 +430,8 @@ function chaosRuleChecks() {
   const capped = board();
   put(capped, 0, 0, 0, 1);
   put(capped, 4, 4, 1, 1);
-  capped.grid[0][4].power = "quake";
-  capped.grid[4][0].power = "crater";
+  cellAt(capped.grid, 0, 4).power = "quake";
+  cellAt(capped.grid, 4, 0).power = "crater";
   capped.chaos!.nextDropIn = 1;
   const cappedOut = play(capped, 0, 0, { rand: scripted([]) });
   check(
@@ -390,8 +447,8 @@ function chaosRuleChecks() {
   const overridden = board();
   put(overridden, 0, 0, 0, 1);
   put(overridden, 4, 4, 1, 1);
-  overridden.grid[0][4].power = "quake";
-  overridden.grid[4][0].power = "crater";
+  cellAt(overridden.grid, 0, 4).power = "quake";
+  cellAt(overridden.grid, 4, 0).power = "crater";
   overridden.chaos!.nextDropIn = 1;
   const everyDeps: MoveDeps = { rand: seeded(23), chaos: { every: 1, force: null } };
   let overrideLanded = 0;
@@ -412,14 +469,14 @@ function chaosRuleChecks() {
   put(shrunk, 3, 4, 2, 1); // seat 2's only circle, taken by that burst
   put(shrunk, 6, 0, 1, 1);
   put(shrunk, 0, 6, 1, 1);
-  shrunk.grid[0][0].power = "quake";
-  shrunk.grid[0][1].power = "crater";
-  shrunk.grid[0][2].power = "mutiny";
+  cellAt(shrunk.grid, 0, 0).power = "quake";
+  cellAt(shrunk.grid, 0, 1).power = "crater";
+  cellAt(shrunk.grid, 0, 2).power = "mutiny";
   play(shrunk, 3, 3, { rand: scripted([]) });
   check(
     "a knockout leaves every drop already on the board exactly where it was",
-    shrunk.players[2].status === "eliminated" && markers(shrunk).length === 3,
-    `${shrunk.players[2].status}, ${markers(shrunk).length} on the board`,
+    at(shrunk.players, 2).status === "eliminated" && markers(shrunk).length === 3,
+    `${at(shrunk.players, 2).status}, ${markers(shrunk).length} on the board`,
   );
 
   // Three down, two seats left: over the cap, so the next lap is refused.
@@ -432,7 +489,7 @@ function chaosRuleChecks() {
   );
 
   // Back to two live drops, which is the cap rather than under it: still no.
-  delete shrunk.grid[0][0].power;
+  delete cellAt(shrunk.grid, 0, 0).power;
   shrunk.chaos!.nextDropIn = 1;
   const atCap = play(shrunk, 2, 3, { rand: scripted([]) });
   check(
@@ -442,7 +499,7 @@ function chaosRuleChecks() {
   );
 
   // One live drop against a cap of two: a slot has come free, so one lands.
-  delete shrunk.grid[0][1].power;
+  delete cellAt(shrunk.grid, 0, 1).power;
   shrunk.chaos!.nextDropIn = 1;
   const underCap = play(shrunk, 0, 6, { rand: scripted([]) });
   check(
@@ -487,7 +544,7 @@ function chaosRuleChecks() {
     put(game, 2, 2, 0, 3);
     put(game, 4, 4, 1, enemyDots);
     put(game, 4, 0, 1, enemyDots);
-    game.grid[2][3].power = kind;
+    cellAt(game.grid, 2, 3).power = kind;
     return game;
   };
   const fired = (game: GameState) =>
@@ -500,23 +557,23 @@ function chaosRuleChecks() {
   check(
     "overload takes its square to four and bursts it",
     overSteps.length === 3 &&
-      overSteps[1].effect?.kind === "overload" &&
-      over.grid[2][3].owner === null &&
-      over.grid[2][4].owner === 0,
+      at(overSteps, 1).effect?.kind === "overload" &&
+      cellAt(over.grid, 2, 3).owner === null &&
+      cellAt(over.grid, 2, 4).owner === 0,
   );
   check(
     "and the effect is a beat of its own, not a wave",
-    overSteps[1].exploded.length === 0 && overSteps[1].updates.length > 0,
+    at(overSteps, 1).exploded.length === 0 && at(overSteps, 1).updates.length > 0,
   );
 
   const shock = setUp("shockwave");
   check("shockwave fires", fired(shock).join() === "shockwave");
   check(
     "and throws a dot into each diagonal, which nothing else on this board reaches",
-    shock.grid[1][4].owner === 0 &&
-      shock.grid[3][4].owner === 0 &&
-      shock.grid[1][4].dots === 1 &&
-      shock.grid[3][2].owner === 0,
+    cellAt(shock.grid, 1, 4).owner === 0 &&
+      cellAt(shock.grid, 3, 4).owner === 0 &&
+      cellAt(shock.grid, 1, 4).dots === 1 &&
+      cellAt(shock.grid, 3, 2).owner === 0,
   );
 
   const mutiny = setUp("mutiny");
@@ -524,33 +581,41 @@ function chaosRuleChecks() {
   check("mutiny fires", fired(mutiny).join() === "mutiny");
   check(
     "and the biggest enemy circle changes hands, dots intact",
-    mutiny.grid[4][4].owner === 0 && mutiny.grid[4][4].dots === 3 && mutiny.grid[4][0].owner === 1,
+    cellAt(mutiny.grid, 4, 4).owner === 0 &&
+      cellAt(mutiny.grid, 4, 4).dots === 3 &&
+      cellAt(mutiny.grid, 4, 0).owner === 1,
   );
 
   const wild = setUp("wildfire");
   check("wildfire fires", fired(wild).join() === "wildfire");
   check(
     "and every empty neighbour becomes a circle of the collector",
-    wild.grid[1][3].owner === 0 &&
-      wild.grid[3][3].owner === 0 &&
-      wild.grid[2][4].owner === 0 &&
-      wild.grid[1][3].dots === 1,
+    cellAt(wild.grid, 1, 3).owner === 0 &&
+      cellAt(wild.grid, 3, 3).owner === 0 &&
+      cellAt(wild.grid, 2, 4).owner === 0 &&
+      cellAt(wild.grid, 1, 3).dots === 1,
   );
 
   const crater = setUp("crater");
   check("crater fires", fired(crater).join() === "crater");
   check(
     "and wipes its square and the four around it, the collector included",
-    [crater.grid[2][3], crater.grid[1][3], crater.grid[3][3], crater.grid[2][4], crater.grid[2][2]].every(
-      (cell) => cell.owner === null && cell.dots === 0,
-    ),
+    [
+      cellAt(crater.grid, 2, 3),
+      cellAt(crater.grid, 1, 3),
+      cellAt(crater.grid, 3, 3),
+      cellAt(crater.grid, 2, 4),
+      cellAt(crater.grid, 2, 2),
+    ].every((cell) => cell.owner === null && cell.dots === 0),
   );
 
   const quake = setUp("quake", 3);
   check("quake fires", fired(quake).join() === "quake");
   check(
     "and takes a dot off every circle on the board, the collector included",
-    quake.grid[4][4].dots === 2 && quake.grid[4][0].dots === 2 && quake.grid[1][2].owner === null,
+    cellAt(quake.grid, 4, 4).dots === 2 &&
+      cellAt(quake.grid, 4, 0).dots === 2 &&
+      cellAt(quake.grid, 1, 2).owner === null,
   );
 
   // --- effects reaching into the wave that is queued behind them ---
@@ -559,11 +624,13 @@ function chaosRuleChecks() {
   put(dropped, 1, 2, 0, 3); // carried to four by the wave, so it is queued
   put(dropped, 4, 4, 1, 3);
   put(dropped, 4, 0, 1, 3);
-  dropped.grid[2][3].power = "quake";
+  cellAt(dropped.grid, 2, 3).power = "quake";
   const quakeSteps = applyMove(dropped, 0, 2, 2, { rand: scripted([]) }).steps!;
   check(
     "a quake that drops a queued circle below four calls that burst off",
-    quakeSteps.length === 2 && dropped.grid[1][2].dots === 3 && dropped.grid[1][2].owner === 0,
+    quakeSteps.length === 2 &&
+      cellAt(dropped.grid, 1, 2).dots === 3 &&
+      cellAt(dropped.grid, 1, 2).owner === 0,
     `${quakeSteps.length} step(s)`,
   );
 
@@ -575,9 +642,9 @@ function chaosRuleChecks() {
   put(chained, 2, 2, 0, 3);
   put(chained, 4, 4, 1, 3);
   put(chained, 4, 0, 1, 3);
-  chained.grid[1][2].power = "wildfire";
-  chained.grid[2][3].power = "overload";
-  chained.grid[1][3].power = "crater";
+  cellAt(chained.grid, 1, 2).power = "wildfire";
+  cellAt(chained.grid, 2, 3).power = "overload";
+  cellAt(chained.grid, 1, 3).power = "crater";
   const chainOut = applyMove(chained, 0, 2, 2, { rand: scripted([]) });
   const chainSteps = chainOut.steps!;
   check(
@@ -590,7 +657,7 @@ function chaosRuleChecks() {
   );
   check(
     "and a crater takes the burst queued on the square it wipes out with it",
-    chainSteps.length === 4 && chained.grid[2][3].owner === null,
+    chainSteps.length === 4 && cellAt(chained.grid, 2, 3).owner === null,
     `${chainSteps.length} step(s)`,
   );
   check(
@@ -607,7 +674,7 @@ function chaosRuleChecks() {
   applyMove(wipedOut, 0, 2, 2, { rand: scripted([]) });
   check(
     "a quake that empties the last of a player knocks them out",
-    wipedOut.players[1].status === "eliminated" && wipedOut.phase === "ended",
+    at(wipedOut.players, 1).status === "eliminated" && wipedOut.phase === "ended",
   );
   check("and it stands even though nobody played into them", wipedOut.winner === 0);
 
@@ -617,7 +684,7 @@ function chaosRuleChecks() {
   applyMove(ownGoal, 0, 2, 2, { rand: scripted([]) });
   check(
     "and a quake can knock out the very player who collected it",
-    ownGoal.players[0].status === "eliminated" && ownGoal.winner === 1,
+    at(ownGoal.players, 0).status === "eliminated" && ownGoal.winner === 1,
     `${ownGoal.players.map((p) => p.status).join("/")}, winner ${ownGoal.winner}`,
   );
 
@@ -641,8 +708,8 @@ function chaosRuleChecks() {
 function teamRuleChecks() {
   console.log("\n  ..  teams");
   const people = (names: string[], colors: number[]) =>
-    names.map((name, i) => ({ id: `t${i}`, name, color: colors[i] }));
-  const names = (game: GameState, seats: number[]) => seats.map((s) => game.players[s].name).join(",");
+    names.map((name, i) => ({ id: `t${i}`, name, color: at(colors, i) }));
+  const names = (game: GameState, seats: number[]) => seats.map((s) => at(game.players, s).name).join(",");
 
   /** First fit, recording who opened where and in what order. */
   function openAll(game: GameState): { order: number[]; at: Map<number, { r: number; c: number }> } {
@@ -679,7 +746,7 @@ function teamRuleChecks() {
   check(
     "a free-for-all board has one team per seat, with the same index",
     ffa.teams.length === 3 &&
-      ffa.players.every((p, i) => p.team === i && ffa.teams[i].members.join() === `${i}`) &&
+      ffa.players.every((p, i) => p.team === i && at(ffa.teams, i).members.join() === `${i}`) &&
       ffa.teamMode === false,
   );
 
@@ -773,12 +840,12 @@ function teamRuleChecks() {
   abandonPlayer(drop, 0); // Ann, on turn
   check(
     "an abandoned member's turn goes to their partner",
-    drop.currentTurn === 2 && drop.players[0].status === "abandoned",
-    `on turn: ${drop.players[drop.currentTurn].name}`,
+    drop.currentTurn === 2 && at(drop.players, 0).status === "abandoned",
+    `on turn: ${at(drop.players, drop.currentTurn).name}`,
   );
   check(
     "and the team stays in, its circles still its own",
-    drop.teams[0].status === "active" &&
+    at(drop.teams, 0).status === "active" &&
       drop.knockouts.length === 0 &&
       drop.grid.flat().filter((cell) => cell.owner === 0).length === coralBefore,
   );
@@ -791,7 +858,7 @@ function teamRuleChecks() {
   );
   check(
     "a restored member rejoins the rotation",
-    restorePlayer(drop, 0) && drop.players[0].status === "active",
+    restorePlayer(drop, 0) && at(drop.players, 0).status === "active",
   );
 
   // --- every member gone: the team goes grey ---
@@ -810,7 +877,7 @@ function teamRuleChecks() {
   abandonPlayer(grey, 3);
   check(
     "with every member gone the team is out, its circles grey but on the board",
-    grey.teams[0].status === "abandoned" &&
+    at(grey.teams, 0).status === "abandoned" &&
       grey.knockouts.map((g) => g.join()).join("|") === "0" &&
       grey.grid.flat().some((cell) => cell.owner === 0) &&
       grey.phase === "playing",
@@ -823,9 +890,9 @@ function teamRuleChecks() {
   abandonTeam(flag, 1);
   check(
     "running out of time knocks out the whole team at once",
-    flag.teams[1].status === "abandoned" &&
-      flag.players[1].status === "abandoned" &&
-      flag.players[4].status === "abandoned" &&
+    at(flag.teams, 1).status === "abandoned" &&
+      at(flag.players, 1).status === "abandoned" &&
+      at(flag.players, 4).status === "abandoned" &&
       flag.knockouts.map((g) => g.join()).join("|") === "1",
   );
 
@@ -862,7 +929,7 @@ async function main() {
   // colours — handed out in order on arrival, swappable while still in the lobby
   check(
     "joining takes the first free colour",
-    afterJoin.players[0].color === 0 && afterJoin.players[1].color === 1,
+    at(afterJoin.players, 0).color === 0 && at(afterJoin.players, 1).color === 1,
   );
   check("a colour someone else holds is refused", !(await emitAck(bob, "room:color", { color: 0 })).ok);
   check(
@@ -871,7 +938,7 @@ async function main() {
   );
   check("a colour that is not a number is refused", !(await emitAck(bob, "room:color", { color: "red" })).ok);
 
-  const colorUpdate = waitFor(alice, "room:update", (v) => v.players[1].color === 4);
+  const colorUpdate = waitFor(alice, "room:update", (v) => at(v.players, 1).color === 4);
   check("bob takes a free colour", (await emitAck(bob, "room:color", { color: 4 })).ok);
   await colorUpdate;
   check("alice saw the change", true);
@@ -906,13 +973,13 @@ async function main() {
   ]);
   const openerSeat = 0;
   const waiterSeat = 1;
-  const opener = seatSock[0];
-  const waiter = seatSock[1];
-  const waiterName = gsA.game.players[1].name;
+  const opener = at(seatSock, 0);
+  const waiter = at(seatSock, 1);
+  const waiterName = at(gsA.game.players, 1).name;
   // The key to a seat, which is handed only to the socket that took it — not
   // the player id, which everybody in the room is sent.
   const waiterToken = seatToken[1];
-  console.log(`  ..  ${gsA.game.players[0].name} opens`);
+  console.log(`  ..  ${at(gsA.game.players, 0).name} opens`);
 
   // Nobody may play over the wheel, so this waits it out before anything else —
   // otherwise every check below would come back refused for that reason rather
@@ -934,7 +1001,7 @@ async function main() {
   check("opener placement ok", (await emitAck(opener, "game:move", { r: 2, c: 3 })).ok);
   let u = await upd;
   await boardFree(u);
-  check("placement broadcast tap 3 dots", u.move.tap.dots === 3);
+  check("placement broadcast tap 3 dots", must(u.move).tap.dots === 3);
   check(
     "the square played on is marked",
     u.game.lastMove?.r === 2 && u.game.lastMove?.c === 3 && u.game.lastMove?.seat === openerSeat,
@@ -953,11 +1020,11 @@ async function main() {
   check("opener tap ok", (await emitAck(opener, "game:move", { r: 2, c: 3 })).ok);
   u = await upd;
   await boardFree(u);
-  check("explosion had steps", u.move.steps.length >= 1);
+  check("explosion had steps", must(u.move).steps.length >= 1);
   check("game still playing", u.game.phase === "playing");
   check(
     "the burst square emptied, neighbours captured",
-    u.game.grid[2][3].owner === null && u.game.grid[1][3].owner === openerSeat,
+    cellAt(u.game.grid, 2, 3).owner === null && cellAt(u.game.grid, 1, 3).owner === openerSeat,
   );
   // The square is empty now — the mark is where they tapped, which is the thing
   // a cascade makes hard to see, not where the cascade ended up.
@@ -972,15 +1039,15 @@ async function main() {
   const pu = await pauseP;
   check(
     "pause broadcast with the absent player listed",
-    pu.pauses.length === 1 && pu.pauses[0].playerName === waiterName,
+    pu.pauses.length === 1 && at(pu.pauses, 0).playerName === waiterName,
   );
   // How long is left, not the moment it runs out. A moment would be read against
   // whatever the receiving machine thinks the time is, and a clock a quarter of
   // a minute out would show a quarter of the wait missing.
   check(
     "and the wait sent as a length of time, near enough the whole minute",
-    pu.pauses[0].remaining > 59_000 && pu.pauses[0].remaining <= 60_000,
-    `${pu.pauses[0].remaining}ms`,
+    at(pu.pauses, 0).remaining > 59_000 && at(pu.pauses, 0).remaining <= 60_000,
+    `${at(pu.pauses, 0).remaining}ms`,
   );
   check("the mark survives the game being paused", pu.game.lastMove?.r === 2);
 
@@ -991,7 +1058,7 @@ async function main() {
   // been sent one — including this one, in the pause broadcast above.
   check(
     "a seat cannot be reclaimed with the player id everyone can see",
-    !(await emitAck(back, "room:rejoin", { code, playerId: pu.pauses[0].playerId })).ok,
+    !(await emitAck(back, "room:rejoin", { code, playerId: at(pu.pauses, 0).playerId })).ok,
   );
   const rejoin = await emitAck(back, "room:rejoin", { code, token: waiterToken });
   check("rejoin ok with game snapshot", rejoin.ok && rejoin.game?.phase === "playing");
@@ -1008,13 +1075,13 @@ async function main() {
   upd = waitFor(opener, "game:update", (u2) => u2.reason === "move");
   check("tap ok after rejoin", (await emitAck(back, "game:move", { r: 0, c: 0 })).ok);
   u = await upd;
-  check("corner explosion", u.move.steps.length >= 1 && u.game.grid[0][1].owner === waiterSeat);
+  check("corner explosion", must(u.move).steps.length >= 1 && cellAt(u.game.grid, 0, 1).owner === waiterSeat);
 
   // explicit leave -> immediate abandon -> the opener wins
   const abandonP = waitFor(opener, "game:update", (u2) => u2.reason === "abandon");
   back.emit("room:leave");
   const au = await abandonP;
-  check("abandoned on leave", au.game.players[waiterSeat].status === "abandoned");
+  check("abandoned on leave", at(au.game.players, waiterSeat).status === "abandoned");
   check("opener wins", au.game.phase === "ended" && au.game.winner === openerSeat);
   // And there is no walking back in afterwards. The board has not moved on —
   // nothing can move on a finished game — so the only thing standing between a
@@ -1232,17 +1299,17 @@ async function chaosRoomChecks() {
     const seat: number = game.currentTurn;
     const placing = game.phase === "placement";
     const upd = waitFor(host, "game:update", (u) => u.reason === "move");
-    await emitAck(socks[seat], "game:move", quietMove(game, seat));
+    await emitAck(at(socks, seat), "game:move", quietMove(game, seat));
     const done = await upd;
     await boardFree(done);
     game = done.game;
-    const drop = done.move.drop;
+    const drop = must(done.move).drop;
     if (drop) {
       announced++;
       // The square it names has to be the square the board it arrived with
       // actually carries a marker on, or the two would be telling different
       // stories about the same move.
-      if (game.grid[drop.r][drop.c].power !== drop.power) {
+      if (cellAt(game.grid, drop.r, drop.c).power !== drop.power) {
         mismatched = `(${drop.r},${drop.c})`;
       }
     }
@@ -1266,14 +1333,14 @@ async function chaosRoomChecks() {
  */
 async function teamRoomChecks() {
   console.log("\n  ..  teams as a room setting");
-  const socks = [io(URL), io(URL), io(URL), io(URL)];
+  const socks: [Socket, Socket, Socket, Socket] = [io(URL), io(URL), io(URL), io(URL)];
   const names = ["Ann", "Bo", "Cat", "Dee"];
-  const made = await emitAck(socks[0], "room:create", { name: names[0] });
+  const made = await emitAck(at(socks, 0), "room:create", { name: at(names, 0) });
   const code: string = made.code;
   const entries = [{ sock: socks[0], playerId: made.playerId, token: made.token }];
   for (let i = 1; i < 4; i++) {
-    const ack = await emitAck(socks[i], "room:join", { code, name: names[i] });
-    entries.push({ sock: socks[i], playerId: ack.playerId, token: ack.token });
+    const ack = await emitAck(at(socks, i), "room:join", { code, name: at(names, i) });
+    entries.push({ sock: at(socks, i), playerId: ack.playerId, token: ack.token });
   }
   const [host, bo, cat, dee] = socks;
   check("a room starts in free-for-all", made.room.teamMode === false);
@@ -1343,13 +1410,13 @@ async function teamRoomChecks() {
       game.teams.length === 2 &&
       game.teams.every(
         (t: any) =>
-          t.members.length === 2 && t.members.every((m: number) => game.players[m].color === t.color),
+          t.members.length === 2 && t.members.every((m: number) => at(game.players, m).color === t.color),
       ),
   );
   check("on a board sized for four openings", game.size === gridSizeFor(4), `${game.size}`);
   check(
     "with one clock per team, run by the member on turn",
-    game.clock?.remaining.length === 2 && game.clock.running === game.players[game.currentTurn].team,
+    game.clock?.remaining.length === 2 && game.clock.running === at(game.players, game.currentTurn).team,
   );
   const { socks: seat } = seating(game, entries);
   await drawOver();
@@ -1357,17 +1424,17 @@ async function teamRoomChecks() {
   const teamSeq: number[] = [];
   const openingAt = new Map<number, { r: number; c: number }>();
   const seatSeq: number[] = [];
-  const move = async (at?: { r: number; c: number }) => {
+  const move = async (to?: { r: number; c: number }) => {
     const s: number = game.currentTurn;
-    const where = at ?? quietMove(game, game.players[s].team);
+    const where = to ?? quietMove(game, at(game.players, s).team);
     const upd = waitFor(host, "game:update", (u) => u.reason === "move");
-    const res = await emitAck(seat[s], "game:move", where);
+    const res = await emitAck(at(seat, s), "game:move", where);
     if (!res.ok) throw new Error(`team move refused: ${res.error}`);
     const done = await upd;
     await boardFree(done);
     if (game.phase === "placement") openingAt.set(s, where);
     seatSeq.push(s);
-    teamSeq.push(game.players[s].team);
+    teamSeq.push(at(game.players, s).team);
     game = done.game;
     return done;
   };
@@ -1381,12 +1448,16 @@ async function teamRoomChecks() {
       ),
   );
   const firstMover: number = game.currentTurn;
-  const partner = game.teams[game.players[firstMover].team].members.find((m: number) => m !== firstMover);
-  const partnerOpening = openingAt.get(partner)!;
+  const partner = must(
+    at(game.teams, at(game.players, firstMover).team).members.find((m) => m !== firstMover),
+    "a partner",
+  );
+  const partnerOpening = must(openingAt.get(partner), "the partner's opening");
   const tapped = await move(partnerOpening);
   check(
     "a member can play the circle their partner placed",
-    tapped.move.playerIndex === firstMover && tapped.move.tap.owner === game.players[firstMover].team,
+    must(tapped.move).playerIndex === firstMover &&
+      must(tapped.move).tap.owner === at(game.players, firstMover).team,
   );
   for (let i = 0; i < 3; i++) await move();
   check(
@@ -1394,7 +1465,7 @@ async function teamRoomChecks() {
     seatSeq.slice(4).join() === seatSeq.slice(0, 4).join(),
     seatSeq
       .slice(4)
-      .map((s) => game.players[s].name)
+      .map((s) => at(game.players, s).name)
       .join(","),
   );
 
@@ -1402,26 +1473,28 @@ async function teamRoomChecks() {
   // walking out is the one the host is not on, since the host's socket is the
   // one listening.
   const hostSeat = game.players.findIndex((p: any) => p.id === made.playerId);
-  const skyTeam = 1 - game.players[hostSeat].team;
-  const [skyA, skyB] = game.teams[skyTeam].members;
+  const skyTeam = 1 - at(game.players, hostSeat).team;
+  const skyMembers = at(game.teams, skyTeam).members;
+  const skyA = at(skyMembers, 0);
+  const skyB = at(skyMembers, 1);
   let gone = waitFor(host, "game:update", (u) => u.reason === "abandon");
-  seat[skyA].emit("room:leave");
+  at(seat, skyA).emit("room:leave");
   game = (await gone).game;
   check(
     "a member walking out leaves their team in, circles and all",
-    game.players[skyA].status === "abandoned" &&
-      game.teams[skyTeam].status === "active" &&
+    at(game.players, skyA).status === "abandoned" &&
+      at(game.teams, skyTeam).status === "active" &&
       game.grid.flat().some((cell: any) => cell.owner === skyTeam),
   );
 
   // Both out: the other team takes it, and both of them bank it.
   gone = waitFor(host, "game:update", (u) => u.game.phase === "ended");
   const banked = waitFor(host, "room:update", (v) => v.players.filter((p: any) => p.wins === 1).length === 2);
-  seat[skyB].emit("room:leave");
+  at(seat, skyB).emit("room:leave");
   game = (await gone).game;
   check("the game is won by a team", game.winner === 1 - skyTeam, `winner ${game.winner}`);
   const tally = await banked;
-  const winners = game.teams[1 - skyTeam].members.map((m: number) => game.players[m].id);
+  const winners = at(game.teams, 1 - skyTeam).members.map((m: number) => at(game.players, m).id);
   check(
     "and every member of it banks the win and the streak",
     winners.every((id: string) => {
@@ -1448,13 +1521,13 @@ async function teamCupChecks() {
   const made = await emitAck(host, "room:create", { name: names[0] });
   const code: string = made.code;
   const byId = new Map<string, { sock: Socket; token: string; name: string }>();
-  byId.set(made.playerId, { sock: host, token: made.token, name: names[0] });
+  byId.set(made.playerId, { sock: host, token: made.token, name: at(names, 0) });
   const all: Socket[] = [host];
   for (let i = 1; i < 4; i++) {
     const sock = io(URL);
     all.push(sock);
     const ack = await emitAck(sock, "room:join", { code, name: names[i] });
-    byId.set(ack.playerId, { sock, token: ack.token, name: names[i] });
+    byId.set(ack.playerId, { sock, token: ack.token, name: at(names, i) });
   }
   await emitAck(host, "room:teams", { on: true });
   for (const [, e] of byId) await emitAck(e.sock, "room:color", { color: colors[names.indexOf(e.name)] });
@@ -1469,8 +1542,11 @@ async function teamCupChecks() {
   for (let round = 1; round <= 3; round++) {
     let game = (await startedP).game;
     await drawOver();
-    const socketOf = (s: number) => byId.get(game.players[s].id)!;
-    const sky = game.players.find((p: any) => p.color === 1).team;
+    const socketOf = (s: number) => byId.get(at(game.players, s).id)!;
+    const sky = must(
+      game.players.find((p) => p.color === 1),
+      "a player on Sky",
+    ).team;
 
     // The room update the round's result rides in on: this round's figures in,
     // and either the countdown to the next or the cup over.
@@ -1484,9 +1560,9 @@ async function teamCupChecks() {
     );
     while (game.phase !== "ended") {
       const s: number = game.currentTurn;
-      if (game.players[s].team !== sky) {
+      if (at(game.players, s).team !== sky) {
         const upd = waitFor(host, "game:update", (u) => u.reason === "move");
-        await emitAck(socketOf(s).sock, "game:move", quietMove(game, game.players[s].team));
+        await emitAck(socketOf(s).sock, "game:move", quietMove(game, at(game.players, s).team));
         const done = await upd;
         await boardFree(done);
         game = done.game;
@@ -1516,7 +1592,7 @@ async function teamCupChecks() {
       if (!ret.ok) throw new Error(`could not come back to the cup: ${ret.error}`);
       byId.set(id, { ...e, sock: back });
     }
-    const rows = table.tournament.standings;
+    const rows = must(table.tournament).standings;
     if (round === 1) {
       check(
         "the standings have one row per team, naming both members",
@@ -1525,7 +1601,10 @@ async function teamCupChecks() {
       );
       check(
         "and the round is paid per team: 5 to the winners, 3 to the pair behind",
-        rows[0].color === 0 && rows[0].points === 5 && rows[0].gained === 5 && rows[1].points === 3,
+        at(rows, 0).color === 0 &&
+          at(rows, 0).points === 5 &&
+          at(rows, 0).gained === 5 &&
+          at(rows, 1).points === 3,
         rows.map((r: any) => `${r.points}`).join(" / "),
       );
     }
@@ -1577,20 +1656,20 @@ async function lobbyHoldChecks() {
   check("a solo host can refresh without losing the room", r1.ok);
   check(
     "and comes back to the same seat",
-    r1.ok && r1.room.players.length === 1 && r1.room.players[0].color === 0,
+    r1.ok && r1.room.players.length === 1 && at(r1.room.players, 0).color === 0,
   );
   check("still holding the room", r1.ok && r1.room.hostId === hostId);
 
   const guest = io(URL);
   check("guest joined", (await emitAck(guest, "room:join", { code, name: "Guest" })).ok);
 
-  const wentAway = waitFor(guest, "room:update", (v) => !v.players[0].connected);
+  const wentAway = waitFor(guest, "room:update", (v) => !at(v.players, 0).connected);
   back1.disconnect();
   const away = await wentAway;
   check("the others see the seat kept, not emptied", away.players.length === 2);
   check("and the host badge stays put", away.hostId === hostId);
 
-  const cameBack = waitFor(guest, "room:update", (v) => v.players[0].connected);
+  const cameBack = waitFor(guest, "room:update", (v) => at(v.players, 0).connected);
   const back2 = io(URL);
   check("host rejoins", (await emitAck(back2, "room:rejoin", { code, token: hostToken })).ok);
   const home = await cameBack;
@@ -1657,7 +1736,7 @@ async function clockChecks() {
   const startedP = Promise.all([waitFor(host, "game:started"), waitFor(guest, "game:started")]);
   check("a timed game starts", (await emitAck(host, "game:start")).ok);
   const [gs] = await startedP;
-  const clock = gs.game.clock;
+  const clock = must(gs.game.clock);
   check(
     "both clocks are set to the control",
     clock?.remaining.every((m: number) => m === 300_000),
@@ -1682,8 +1761,8 @@ async function clockChecks() {
     { sock: host, playerId: made.playerId, token: made.token },
     { sock: guest, playerId: guestJoin.playerId, token: guestJoin.token },
   ]);
-  const opener = seatSock[0];
-  const waiter = seatSock[1];
+  const opener = at(seatSock, 0);
+  const waiter = at(seatSock, 1);
   const openerSeat = 0;
   const waiterSeat = 1;
 
@@ -1693,12 +1772,12 @@ async function clockChecks() {
   let upd = waitFor(waiter, "game:update", (u) => u.reason === "move");
   check("the opener places", (await emitAck(opener, "game:move", { r: 2, c: 3 })).ok);
   let u = await upd;
-  const afterMove = u.game.clock;
-  check("their thinking time came off", afterMove.remaining[openerSeat] < 300_000 + 5_000);
+  const afterMove = must(u.game.clock);
+  check("their thinking time came off", at(afterMove.remaining, openerSeat) < 300_000 + 5_000);
   check(
     "and the move bought its increment back",
-    afterMove.remaining[openerSeat] > 300_000 + 3_000,
-    `${afterMove.remaining[openerSeat]}ms`,
+    at(afterMove.remaining, openerSeat) > 300_000 + 3_000,
+    `${at(afterMove.remaining, openerSeat)}ms`,
   );
   check("the turn hands the clock straight on", afterMove.running === waiterSeat);
   // Even a move that explodes nothing takes the squaring-up beat, and the dots
@@ -1709,7 +1788,7 @@ async function clockChecks() {
     `${afterMove.startsIn}ms of ${moveShowMs(0)}ms`,
   );
   // Never their turn, so never a millisecond spent.
-  check("and untouched time on it", afterMove.remaining[waiterSeat] >= 299_990);
+  check("and untouched time on it", at(afterMove.remaining, waiterSeat) >= 299_990);
 
   // A turn spent thinking is a turn paid for.
   await sleep(1500);
@@ -1719,8 +1798,8 @@ async function clockChecks() {
   await boardFree(u);
   check(
     "a turn spent thinking costs time",
-    u.game.clock.remaining[waiterSeat] < 304_000,
-    `${u.game.clock.remaining[waiterSeat]}ms`,
+    at(must(u.game.clock).remaining, waiterSeat) < 304_000,
+    `${at(must(u.game.clock).remaining, waiterSeat)}ms`,
   );
 
   // A chain takes seconds to cross the board and the board refuses moves for
@@ -1730,25 +1809,28 @@ async function clockChecks() {
   upd = waitFor(opener, "game:update", (u2) => u2.reason === "move");
   check("a tap on a full circle sets a chain off", (await emitAck(opener, "game:move", { r: 2, c: 3 })).ok);
   u = await upd;
-  const waves: number = u.move.steps.length;
+  const waves: number = must(u.move).steps.length;
   check("which the board then has to play out", waves >= 1, `${waves} wave(s)`);
   check(
     "the clock is held for as long as showing it takes",
-    Math.abs(u.game.clock.startsIn - moveShowMs(waves)) <= 50,
-    `held ${u.game.clock.startsIn}ms for ${moveShowMs(waves)}ms of board`,
+    Math.abs(must(u.game.clock).startsIn - moveShowMs(waves)) <= 50,
+    `held ${must(u.game.clock).startsIn}ms for ${moveShowMs(waves)}ms of board`,
   );
-  check("and it is the player it was played against who is spared", u.game.clock.running === waiterSeat);
+  check(
+    "and it is the player it was played against who is spared",
+    must(u.game.clock).running === waiterSeat,
+  );
 
   // Sit out the chain and then move at once. What comes off should be the
   // moment after the board came free, not the seconds spent watching it.
-  const waiterBefore: number = u.game.clock.remaining[waiterSeat];
+  const waiterBefore: number = at(must(u.game.clock).remaining, waiterSeat);
   const THINKING_MS = 300;
   await sleep(moveShowMs(waves) + THINKING_MS);
   upd = waitFor(opener, "game:update", (u2) => u2.reason === "move");
   await emitAck(waiter, "game:move", { r: 0, c: 0 });
   u = await upd;
   // The move buys its increment back, so that goes on before the comparison.
-  const paid = waiterBefore + 5_000 - u.game.clock.remaining[waiterSeat];
+  const paid = waiterBefore + 5_000 - at(must(u.game.clock).remaining, waiterSeat);
   check(
     "so watching a chain costs the one watching it nothing",
     paid >= 0 && paid < THINKING_MS + 300,
@@ -1760,12 +1842,12 @@ async function clockChecks() {
   const onTurn: number = u.game.currentTurn;
   const watcher = onTurn === openerSeat ? opener : waiter;
   const dropperSeat = 1 - onTurn;
-  const dropper = onTurn === openerSeat ? waiter : opener;
+  const dropper = must(onTurn === openerSeat ? waiter : opener);
   const pauseP = waitFor(watcher, "game:update", (u2) => u2.reason === "pause");
   dropper.disconnect();
   const pu = await pauseP;
-  check("a drop stops the clock dead", pu.game.clock.running === null);
-  const frozen: number = pu.game.clock.remaining[onTurn];
+  check("a drop stops the clock dead", must(pu.game.clock).running === null);
+  const frozen: number = at(must(pu.game.clock).remaining, onTurn);
 
   // How long the game is held up for the player who dropped.
   const WAIT_MS = 1200;
@@ -1781,14 +1863,14 @@ async function clockChecks() {
   // says so — the same field that would have carried the rest of a cascade.
   check("onto a board nothing is holding", rejoin.heldFor === 0, `${rejoin.heldFor}ms`);
   const ru = await resumeP;
-  check("the clock goes back to whoever is on turn", ru.game.clock.running === onTurn);
+  check("the clock goes back to whoever is on turn", must(ru.game.clock).running === onTurn);
   // Not to the millisecond, which this used to ask for and so failed about one
   // run in three. What goes out on the wire is true as of the moment it is sent,
   // so handing the clock back to the seat on turn and then getting the update
   // out of the door is itself a millisecond or two of real time — and it is
   // right that it comes off. What must not have been charged is the wait, which
   // is a thousand times longer and is what the check is really about.
-  const spent = frozen - ru.game.clock.remaining[onTurn];
+  const spent = frozen - at(must(ru.game.clock).remaining, onTurn);
   check(
     "and the wait was not charged to them",
     spent >= 0 && spent < 100,
@@ -1808,12 +1890,12 @@ async function clockChecks() {
 async function freePassChecks() {
   console.log("\n  ..  giving a seat up");
   const joins = [io(URL), io(URL), io(URL), io(URL)];
-  const made = await emitAck(joins[0], "room:create", { name: "One" });
+  const made = await emitAck(at(joins, 0), "room:create", { name: "One" });
   const code: string = made.code;
-  const entries = [{ sock: joins[0], playerId: made.playerId, token: made.token }];
+  const entries = [{ sock: at(joins, 0), playerId: made.playerId, token: made.token }];
   for (let i = 1; i < 4; i++) {
-    const ack = await emitAck(joins[i], "room:join", { code, name: `P${i + 1}` });
-    entries.push({ sock: joins[i], playerId: ack.playerId, token: ack.token });
+    const ack = await emitAck(at(joins, i), "room:join", { code, name: `P${i + 1}` });
+    entries.push({ sock: at(joins, i), playerId: ack.playerId, token: ack.token });
   }
 
   /**
@@ -1831,13 +1913,13 @@ async function freePassChecks() {
    * sent in being the order this socket sees them.
    */
   const dealt = joins.map((s) => waitFor(s, "room:update", (r) => r.status === "ingame"));
-  const startedP = waitFor(joins[0], "game:started");
-  await emitAck(joins[0], "game:start");
+  const startedP = waitFor(at(joins, 0), "game:started");
+  await emitAck(at(joins, 0), "game:start");
   let game = (await startedP).game;
   // Seats are drawn, so these are indexed by seat and `joins` is not used again
   // except to close the sockets at the end.
   const { socks, tokens } = seating(game, entries);
-  await dealt[joins.indexOf(socks[0])];
+  await dealt[joins.indexOf(at(socks, 0))];
 
   /**
    * Everything below is read from this one socket, which is watching rather than
@@ -1856,11 +1938,11 @@ async function freePassChecks() {
   // The room tag says how many are watching without a seat, and everybody at
   // the table is told the same number. Nobody is watching yet.
   check("a room nobody is watching says so", made.room.spectators === 0);
-  const firstWatcher = waitFor(socks[0], "room:update");
+  const firstWatcher = waitFor(at(socks, 0), "room:update");
   await emitAck(watch, "room:spectate", { code });
   check("a watcher arriving is announced to the table", (await firstWatcher).spectators === 1);
 
-  const secondWatcher = waitFor(socks[0], "room:update");
+  const secondWatcher = waitFor(at(socks, 0), "room:update");
   const watch2 = io(URL);
   const seen = await emitAck(watch2, "room:spectate", { code });
   check("and so is the next", (await secondWatcher).spectators === 2);
@@ -1873,7 +1955,7 @@ async function freePassChecks() {
     `${seen.heldFor}ms`,
   );
 
-  const watcherGone = waitFor(socks[0], "room:update");
+  const watcherGone = waitFor(at(socks, 0), "room:update");
   watch2.emit("room:leave");
   check("one leaving takes the count back down", (await watcherGone).spectators === 1);
   watch2.disconnect();
@@ -1882,7 +1964,7 @@ async function freePassChecks() {
   for (let i = 0; i < 4; i++) {
     const seat: number = game.currentTurn;
     const upd = waitFor(watch, "game:update", (u) => u.reason === "move");
-    await emitAck(socks[seat], "game:move", quietMove(game, seat));
+    await emitAck(at(socks, seat), "game:move", quietMove(game, seat));
     const done = await upd;
     await boardFree(done);
     game = done.game;
@@ -1900,10 +1982,10 @@ async function freePassChecks() {
   // A seat emptying is a room change too, so the count rides out beside it —
   // which is the moment to check the one thing it must not do.
   const roomAfterLeave = waitFor(watch, "room:update");
-  socks[leaver].emit("room:leave");
+  at(socks, leaver).emit("room:leave");
   game = (await leftP).game;
   check("leaving on your turn hands it straight on", game.currentTurn !== leaver);
-  check("and greys the seat", game.players[leaver].status === "abandoned");
+  check("and greys the seat", at(game.players, leaver).status === "abandoned");
   check("a greyed-out player is not counted as watching", (await roomAfterLeave).spectators === 1);
   const backA = io(URL);
   const refusedA = await emitAck(backA, "room:rejoin", { code, token: tokens[leaver] });
@@ -1913,7 +1995,7 @@ async function freePassChecks() {
   let dropper: number = game.currentTurn;
   while (dropper === leaver) {
     const upd = waitFor(watch, "game:update", (u) => u.reason === "move");
-    await emitAck(socks[game.currentTurn], "game:move", quietMove(game, game.currentTurn));
+    await emitAck(at(socks, game.currentTurn), "game:move", quietMove(game, game.currentTurn));
     const done = await upd;
     await boardFree(done);
     game = done.game;
@@ -1921,13 +2003,13 @@ async function freePassChecks() {
   }
 
   const pauseP = waitFor(watch, "game:update", (u) => u.reason === "pause");
-  socks[dropper].disconnect();
+  at(socks, dropper).disconnect();
   await pauseP;
   const backB = io(URL);
   const first = await emitAck(backB, "room:rejoin", { code, token: tokens[dropper] });
   check(
     "a first drop is waited for, and the turn is still theirs",
-    first.ok && first.game.currentTurn === dropper,
+    first.ok && must(first.game).currentTurn === dropper,
   );
 
   // Their one wait is spent, so this time nobody holds the turn for them.
@@ -1945,10 +2027,10 @@ async function freePassChecks() {
     "a second drop can take the seat back, but stays out of this game",
     reclaimed.ok &&
       reclaimed.restored === false &&
-      reclaimed.game.players[dropper].status === "abandoned" &&
-      reclaimed.game.currentTurn !== dropper,
+      at(must(reclaimed.game).players, dropper).status === "abandoned" &&
+      must(reclaimed.game).currentTurn !== dropper,
     reclaimed.ok
-      ? `${reclaimed.game.players[dropper].status}, restored ${reclaimed.restored}`
+      ? `${at(must(reclaimed.game).players, dropper).status}, restored ${reclaimed.restored}`
       : reclaimed.error,
   );
   check("the game carried on without either of them", game.phase === "playing");
@@ -1988,7 +2070,7 @@ async function staleGraceChecks() {
     const { socks } = seating(game, entries);
     // The host must be knocked out rather than walk away, so somebody else has
     // to open — which is now a question of where the shuffle put them.
-    if (game.players[0].id === made.playerId) {
+    if (at(game.players, 0).id === made.playerId) {
       for (const s of entries.map((e) => e.sock)) s.disconnect();
       continue; // the host drew the opening seat; deal again
     }
@@ -2020,7 +2102,7 @@ async function staleGraceChecks() {
     for (let i = 0; i < 3; i++) {
       const seat: number = game.currentTurn;
       const upd = waitFor(host, "game:update", (u) => u.reason === "move");
-      await emitAck(socks[seat], "game:move", spot[seat]);
+      await emitAck(at(socks, seat), "game:move", must(spot[seat], `a square for seat ${seat}`));
       const done = await upd;
       await boardFree(done);
       game = done.game;
@@ -2058,17 +2140,19 @@ async function staleGraceChecks() {
     // A cap rather than a condition on its own: the line ends the moment the
     // host is out, and a game that has not got there in twelve turns has gone
     // wrong somewhere and should say so rather than run on.
-    for (let turn = 0; game.players[hostSeat].status === "active" && turn < 12; turn++) {
+    for (let turn = 0; at(game.players, hostSeat).status === "active" && turn < 12; turn++) {
       const seat: number = game.currentTurn;
-      const at = line[seat][taken[seat]++];
-      if (!at) throw new Error(`the scripted line ran out for seat ${seat}`);
+      const step = taken[seat] ?? 0;
+      taken[seat] = step + 1;
+      const square = line[seat]?.[step];
+      if (!square) throw new Error(`the scripted line ran out for seat ${seat}`);
       const upd = waitFor(host, "game:update", (u) => u.reason === "move");
-      await emitAck(socks[seat], "game:move", at);
+      await emitAck(at(socks, seat), "game:move", square);
       const done = await upd;
       await boardFree(done);
       game = done.game;
     }
-    if (game.players[hostSeat].status !== "eliminated") {
+    if (at(game.players, hostSeat).status !== "eliminated") {
       for (const s of socks) s.disconnect();
       continue;
     }
@@ -2076,11 +2160,11 @@ async function staleGraceChecks() {
 
     // The third player's phone sleeps: their 60s grace opens.
     const pauseP = waitFor(host, "game:update", (u) => u.reason === "pause");
-    socks[third].disconnect();
+    at(socks, third).disconnect();
     await pauseP;
     // The last player standing quits, which leaves the sleeping one the winner.
     const endP = waitFor(host, "game:update", (u) => u.game.phase === "ended");
-    socks[opener].emit("room:leave");
+    at(socks, opener).emit("room:leave");
     game = (await endP).game;
     check("the game ends on somebody still inside their grace period", game.winner === third);
 
@@ -2103,7 +2187,7 @@ async function staleGraceChecks() {
       { sock: host, playerId: made.playerId, token: made.token },
       { sock: dee, playerId: deeJoin.playerId, token: deeJoin.token },
     ]);
-    const mover = nextSock[0];
+    const mover = at(nextSock, 0);
     // A fresh game opens on a fresh draw, which nothing may be played over.
     await drawOver();
     const played = await emitAck(mover, "game:move", { r: 2, c: 3 });
@@ -2154,7 +2238,7 @@ async function abortChecks() {
   for (let i = 0; i < 2; i++) {
     const seat: number = game.currentTurn;
     const upd = waitFor(host, "game:update", (u) => u.reason === "move");
-    await emitAck(socks[seat], "game:move", quietMove(game, seat));
+    await emitAck(at(socks, seat), "game:move", quietMove(game, seat));
     const done = await upd;
     await boardFree(done);
     game = done.game;
@@ -2225,7 +2309,7 @@ async function abortChecks() {
     { sock: cid, playerId: cidJoin.playerId, token: cidJoin.token },
   ]);
   await drawOver();
-  const played = await emitAck(nextSocks[0], "game:move", quietMove(next, 0));
+  const played = await emitAck(at(nextSocks, 0), "game:move", quietMove(next, 0));
   check("and it is a game that can actually be played", played.ok, played.error ?? "");
 
   for (const s of [boss, cid, dee, watcher]) s.disconnect();
@@ -2273,8 +2357,8 @@ async function kickChecks() {
   const kicked = await kickedP;
   check(
     "the host kicks them out of the game",
-    kicked.game.players[beaSeat].status === "abandoned",
-    kicked.game.players[beaSeat].status,
+    at(kicked.game.players, beaSeat).status === "abandoned",
+    at(kicked.game.players, beaSeat).status,
   );
   check("and nobody is being waited for any more", kicked.pauses.length === 0);
 
@@ -2289,8 +2373,8 @@ async function kickChecks() {
   const view = await emitAck(watcher, "room:spectate", { code });
   check(
     "and the table still shows them out of the game",
-    view.game.players[beaSeat].status === "abandoned",
-    view.game.players[beaSeat].status,
+    at(view.game.players, beaSeat).status === "abandoned",
+    at(view.game.players, beaSeat).status,
   );
 
   for (const s of [host, cal, bea2, watcher]) s.disconnect();
@@ -2341,7 +2425,7 @@ async function movedOnRound(rounds: number | null, names: [string, string, strin
   const playOne = async () => {
     const seat: number = game.currentTurn;
     const upd = waitFor(host, "game:update", (u) => u.reason === "move");
-    await emitAck(socks[seat], "game:move", quietMove(game, seat));
+    await emitAck(at(socks, seat), "game:move", quietMove(game, seat));
     const done = await upd;
     await boardFree(done);
     game = done.game;
@@ -2353,7 +2437,7 @@ async function movedOnRound(rounds: number | null, names: [string, string, strin
 
   // The first drop is waited for by the whole room, and they come back to it.
   const pausedP = waitFor(host, "game:update", (u) => u.reason === "pause");
-  socks[outSeat].disconnect();
+  at(socks, outSeat).disconnect();
   await pausedP;
   const briefly = io(URL);
   const held = await emitAck(briefly, "room:rejoin", { code, token: tokens[outSeat] });
@@ -2364,8 +2448,8 @@ async function movedOnRound(rounds: number | null, names: [string, string, strin
   const goneP = waitFor(host, "game:update", (u) => u.reason === "abandon");
   briefly.disconnect();
   game = (await goneP).game;
-  if (game.players[outSeat].status !== "abandoned") {
-    throw new Error(`a second drop left the seat ${game.players[outSeat].status}`);
+  if (at(game.players, outSeat).status !== "abandoned") {
+    throw new Error(`a second drop left the seat ${at(game.players, outSeat).status}`);
   }
   // And the board moves on without them, which is the thing that used to make
   // the seat unreclaimable for the rest of the game.
@@ -2406,8 +2490,8 @@ async function cupReturnChecks() {
   check("a player the round moved on without is let back into their seat", r.ret.ok, r.ret.error ?? "");
   check(
     "in their own chair, still out of the round",
-    r.ret.ok && r.ret.restored === false && r.ret.game.players[r.outSeat].status !== "active",
-    r.ret.ok ? `${r.ret.game.players[r.outSeat].status}, restored ${r.ret.restored}` : "",
+    r.ret.ok && r.ret.restored === false && at(must(r.ret.game).players, r.outSeat).status !== "active",
+    r.ret.ok ? `${at(must(r.ret.game).players, r.outSeat).status}, restored ${r.ret.restored}` : "",
   );
   check(
     "and the table is told they are connected again",
@@ -2416,7 +2500,7 @@ async function cupReturnChecks() {
 
   // The round ends: Ida walks out, leaving the host the last one standing.
   const endP = waitFor(r.host, "game:update", (u) => u.game.phase === "ended");
-  r.socks[r.restSeat].emit("room:leave");
+  at(r.socks, r.restSeat).emit("room:leave");
   const ended = (await endP).game;
   check("the round is decided without them", ended.winner === r.hostSeat, `winner ${ended.winner}`);
 
@@ -2433,10 +2517,10 @@ async function cupReturnChecks() {
     next.players.map((p: any) => p.name).join(", "),
   );
   const table = await tableP;
-  const row = table.tournament.standings.find((s: any) => s.playerIds.includes(r.outId));
+  const row = must(table.tournament).standings.find((s: any) => s.playerIds.includes(r.outId));
   check("the cup never struck them out", row !== undefined && row.gone === false);
   // The one who chose to go is a different matter, and still gone for good.
-  const walker = table.tournament.standings.find((s: any) => !s.playerIds.includes(r.outId) && s.gone);
+  const walker = must(table.tournament).standings.find((s: any) => !s.playerIds.includes(r.outId) && s.gone);
   check("unlike the one who walked out", walker !== undefined);
 
   for (const s of r.all) s.disconnect();
@@ -2454,12 +2538,12 @@ async function singleGameReturnChecks() {
   check("a single game lets them back in too", r.ret.ok, r.ret.error ?? "");
   check(
     "out of the game, in their own chair",
-    r.ret.ok && r.ret.restored === false && r.ret.game.players[r.outSeat].status !== "active",
-    r.ret.ok ? `${r.ret.game.players[r.outSeat].status}, restored ${r.ret.restored}` : "",
+    r.ret.ok && r.ret.restored === false && at(must(r.ret.game).players, r.outSeat).status !== "active",
+    r.ret.ok ? `${at(must(r.ret.game).players, r.outSeat).status}, restored ${r.ret.restored}` : "",
   );
 
   const endP = waitFor(r.host, "game:update", (u) => u.game.phase === "ended");
-  r.socks[r.restSeat].emit("room:leave");
+  at(r.socks, r.restSeat).emit("room:leave");
   await endP;
 
   const lobbyP = waitFor(r.back, "room:update", (v) => v.status === "lobby");

@@ -18,6 +18,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Browser, type Page, chromium, devices } from "@playwright/test";
+import { at } from "../shared/at";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const outDir = path.join(root, ".github", "screenshots");
@@ -69,18 +70,19 @@ async function openHome(
 
 async function main(): Promise<void> {
   const server = await startDevServer();
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  const chromiumPath = process.env["CHROMIUM_PATH"];
+  const browser = await chromium.launch(chromiumPath ? { executablePath: chromiumPath } : {});
   try {
     const desktop = { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 };
     const phone = devices["iPhone 13"];
     const quiet = { viewport: { width: 800, height: 600 } };
     const pages = [
-      await openHome(browser, NAMES[0], desktop),
-      await openHome(browser, NAMES[1], phone),
-      await openHome(browser, NAMES[2], quiet),
-      await openHome(browser, NAMES[3], quiet),
+      await openHome(browser, at(NAMES, 0), desktop),
+      await openHome(browser, at(NAMES, 1), phone),
+      await openHome(browser, at(NAMES, 2), quiet),
+      await openHome(browser, at(NAMES, 3), quiet),
     ];
-    const [host] = pages;
+    const host = at(pages, 0);
 
     await host.getByRole("button", { name: "Create a room" }).click();
     const code = ((await host.locator(".room-code").innerText()).match(/[A-Z0-9]{4}/) ?? [])[0];
@@ -115,7 +117,7 @@ async function main(): Promise<void> {
       if (!mover) throw new Error(`nobody could move at move ${move + 1}`);
       await mover
         .locator(".board .cell")
-        .nth(open[Math.floor(random() * open.length)])
+        .nth(at(open, Math.floor(random() * open.length)))
         .click();
     }
     // Let the last cascade settle before taking the pictures.
@@ -124,8 +126,8 @@ async function main(): Promise<void> {
     mkdirSync(outDir, { recursive: true });
     // Clicking a square can scroll the page; the pictures start at the top.
     for (const page of pages) await page.evaluate(() => window.scrollTo(0, 0));
-    await pages[0].screenshot({ path: path.join(outDir, "desktop.png"), fullPage: true });
-    await pages[1].screenshot({ path: path.join(outDir, "phone.png"), fullPage: true });
+    await at(pages, 0).screenshot({ path: path.join(outDir, "desktop.png"), fullPage: true });
+    await at(pages, 1).screenshot({ path: path.join(outDir, "phone.png"), fullPage: true });
     console.log(`Wrote desktop.png and phone.png to ${path.relative(root, outDir)}/`);
   } finally {
     await browser.close();

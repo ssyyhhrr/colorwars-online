@@ -1,3 +1,4 @@
+import { at } from "./at";
 /**
  * The power-up drops chaos mode scatters over the board.
  *
@@ -84,7 +85,7 @@ export const POWER_UP_WEIGHT_TOTAL = POWER_UPS.reduce((n, p) => n + p.weight, 0)
 export function powerUpByKind(kind: PowerUpKind): PowerUpSpec {
   // The kind only ever comes off this table or off a board it was written onto
   // from this table, so the fallback is here to leave no hole in the type.
-  return POWER_UPS.find((p) => p.kind === kind) ?? POWER_UPS[0];
+  return POWER_UPS.find((p) => p.kind === kind) ?? at(POWER_UPS, 0);
 }
 
 /**
@@ -100,5 +101,5 @@ export function drawPowerUp(roll: number): PowerUpKind {
   }
   // A roll at or past the total. Not reachable from a well-formed caller, and
   // the last row of the table is a better answer than throwing mid-move.
-  return POWER_UPS[POWER_UPS.length - 1].kind;
+  return at(POWER_UPS, POWER_UPS.length - 1).kind;
 }

@@ -26,6 +26,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyMove, createGame, gridCounts, isEnded, placementBlocked } from "../shared/game";
 import type { Cell, CellUpdate, GameState } from "../shared/types";
+import { cellAt } from "../shared/at";
+import { at } from "../shared/at";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = join(root, "tests", "elimination-line.json");
@@ -77,7 +79,7 @@ function legalMoves(state: GameState, seat: number): [number, number][] {
   const out: [number, number][] = [];
   for (let r = 0; r < state.size; r++) {
     for (let c = 0; c < state.size; c++) {
-      const cell = state.grid[r][c];
+      const cell = cellAt(state.grid, r, c);
       if (state.phase === "placement") {
         if (cell.owner === null && !placementBlocked(state, r, c)) out.push([r, c]);
       } else if (cell.owner === seat) out.push([r, c]);
@@ -93,13 +95,15 @@ function cloneGrid(grid: Cell[][]): Cell[][] {
 /** The same rule the board draws by; see `applyUpdates` in `Board.tsx`. */
 function applyUpdates(grid: Cell[][], updates: CellUpdate[]): Cell[][] {
   const next = cloneGrid(grid);
-  for (const u of updates) next[u.r][u.c] = { owner: u.owner, dots: u.dots, power: u.power };
+  for (const u of updates) {
+    at(next, u.r)[u.c] = { owner: u.owner, dots: u.dots, ...(u.power ? { power: u.power } : null) };
+  }
   return next;
 }
 
 function sameGrid(a: Cell[][], b: Cell[][]): boolean {
   return a.every((row, r) =>
-    row.every((cell, c) => cell.owner === b[r][c].owner && cell.dots === b[r][c].dots),
+    row.every((cell, c) => cell.owner === cellAt(b, r, c).owner && cell.dots === cellAt(b, r, c).dots),
   );
 }
 
@@ -118,7 +122,7 @@ function fixtureFrom(random: () => number): Fixture | null {
     const seat = state.currentTurn;
     const options = legalMoves(state, seat);
     if (options.length === 0) return null;
-    const [r, c] = options[Math.floor(random() * options.length)];
+    const [r, c] = at(options, Math.floor(random() * options.length));
     // The board as it stood before this move, so a move that turns out to be
     // the deciding one can be played out again beat by beat.
     const before = cloneGrid(state.grid);

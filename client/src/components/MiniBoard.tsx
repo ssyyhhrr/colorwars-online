@@ -66,7 +66,9 @@ export default function MiniBoard({
   }, [frames, interval, reduced]);
 
   // With reduced motion we show the end state rather than looping.
-  const grid = reduced ? frames[frames.length - 1] : frames[index];
+  // The frames can be swapped for a shorter set while the index is part way
+  // through the old one, so it wraps rather than reading off the end.
+  const grid = (reduced ? frames[frames.length - 1] : frames[index % Math.max(1, frames.length)]) ?? [];
 
   // `minmax(0, 1fr)` rather than `1fr`, whose hidden `auto` floor is the
   // cells' min-content width. A square cell takes that from its height, so
@@ -75,7 +77,7 @@ export default function MiniBoard({
   return (
     <div
       className={`mini-board${className ? ` ${className}` : ""}`}
-      style={{ gridTemplateColumns: `repeat(${grid[0].length}, minmax(0, 1fr))` }}
+      style={{ gridTemplateColumns: `repeat(${grid[0]?.length ?? 0}, minmax(0, 1fr))` }}
       role={decorative ? undefined : "img"}
       aria-label={decorative ? undefined : label}
       aria-hidden={decorative || undefined}

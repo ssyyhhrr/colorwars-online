@@ -11,6 +11,7 @@ import type {
 } from "./types";
 import { DEFAULT_SHAPE_ID, isPlayable, mapShapeById, playableMask } from "./mapShapes";
 import { POWER_UP_WEIGHT_TOTAL, type PowerUpKind, drawPowerUp } from "./powerups";
+import { at, cellAt } from "./at";
 
 export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 8;
@@ -45,7 +46,7 @@ export function gridSizeFor(playerCount: number, shapeId: string = DEFAULT_SHAPE
   // eleven.
   if (shapeId === "diamond") rung = Math.min(rung + 1, SIZE_LADDER.length - 1);
   const shape = mapShapeById(shapeId);
-  return Math.max(SIZE_LADDER[rung], shape?.minSize ?? SIZE_LADDER[0]);
+  return Math.max(at(SIZE_LADDER, rung), shape?.minSize ?? at(SIZE_LADDER, 0));
 }
 
 /**
@@ -107,13 +108,13 @@ export function createGame(
       hasPlaced: false,
       hasMoved: false,
       color: p.color,
-      team: teamOfSeat[i],
+      team: at(teamOfSeat, i),
     })),
     // A team's colour is its members' colour — they all picked it to be on it.
     // The first team has already taken its first turn, so its rotation starts
     // one member along.
     teams: groups.map((members, t): GameTeam => ({
-      color: players[members[0]]?.color ?? 0,
+      color: players[at(members, 0)]?.color ?? 0,
       members: [...members],
       next: t === 0 ? 1 % Math.max(1, members.length) : 0,
       placed: 0,
@@ -170,14 +171,14 @@ export function maxTeamSize(state: GameState): number {
  * skipping anybody who is not. False, and nothing changed, if nobody is.
  */
 function takeTurn(state: GameState, t: number): boolean {
-  const team = state.teams[t];
+  const team = at(state.teams, t);
   const n = team.members.length;
   for (let i = 0; i < n; i++) {
-    const at = (team.next + i) % n;
-    const seat = team.members[at];
+    const slot = (team.next + i) % n;
+    const seat = at(team.members, slot);
     if (state.players[seat]?.status === "active") {
       state.currentTurn = seat;
-      team.next = (at + 1) % n;
+      team.next = (slot + 1) % n;
       return true;
     }
   }
@@ -203,7 +204,7 @@ export function nextTurnPhase(state: GameState, seat: number): Phase {
   const n = team.members.length;
   let k = 0;
   for (let i = 0; i < n; i++) {
-    const m = team.members[(team.next + i) % n];
+    const m = at(team.members, (team.next + i) % n);
     if (state.players[m]?.status !== "active") continue;
     if (m === seat) return k < left ? "placement" : "playing";
     k++;
@@ -401,7 +402,7 @@ export function applyMove(
   if (!isPlayable(state.shapeId, state.size, r, c)) {
     return { ok: false, error: "That square is not part of this map" };
   }
-  const cell = state.grid[r][c];
+  const cell = cellAt(state.grid, r, c);
 
   if (state.phase === "placement") {
     if (cell.owner !== null) return { ok: false, error: "Pick an empty square" };
@@ -417,7 +418,7 @@ export function applyMove(
     cell.owner = player.team;
     cell.dots = 3;
     player.hasPlaced = true;
-    state.teams[player.team].placed += 1;
+    at(state.teams, player.team).placed += 1;
     const tap: CellUpdate = { r, c, dots: 3, owner: player.team };
     state.lastMove = { r, c, seat: playerIndex };
     advancePlacement(state, deps);
@@ -439,9 +440,9 @@ export function applyMove(
   // different answer a few lines down. All by team: it is sides that are ahead
   // or behind, not seats.
   const countsBefore = cellCounts(state);
-  const activeBefore = state.teams.map((_, i) => i).filter((i) => state.teams[i].status === "active");
+  const activeBefore = state.teams.map((_, i) => i).filter((i) => at(state.teams, i).status === "active");
   const everyoneMoved = activeBefore.every((t) =>
-    state.teams[t].members.some((m) => state.players[m].hasMoved),
+    at(state.teams, t).members.some((m) => at(state.players, m).hasMoved),
   );
 
   cell.dots += 1;
@@ -467,7 +468,7 @@ export function applyMove(
   const run = double < 0 ? 0 : steps.slice(double).filter((s) => !s.effect).length;
   if (double >= 0 && run >= 3) {
     for (let i = double; i < steps.length; i++) {
-      if (!steps[i].effect) callouts.push({ seat: playerIndex, kind: "bang", step: i });
+      if (!at(steps, i).effect) callouts.push({ seat: playerIndex, kind: "bang", step: i });
     }
   }
 
@@ -480,8 +481,8 @@ export function applyMove(
 
   // Was the mover's side properly behind, and did this actually take something
   // back?
-  const mine = countsBefore[team];
-  const activeCounts = activeBefore.map((i) => countsBefore[i]);
+  const mine = at(countsBefore, team);
+  const activeCounts = activeBefore.map((i) => at(countsBefore, i));
   const leader = Math.max(...activeCounts);
   const countsAfter = cellCounts(state);
   const takenBack =
@@ -561,7 +562,7 @@ function explodeChain(
     // Empty the whole wave before any of it delivers, so the order circles are
     // visited in cannot change the result.
     for (const { r, c } of firing) {
-      const cell = state.grid[r][c];
+      const cell = cellAt(state.grid, r, c);
       cell.dots = 0;
       cell.owner = null;
     }
@@ -584,7 +585,7 @@ function explodeChain(
         // rule. Distance from the rim is a permanent tax, and on a cut-out map
         // there is simply more rim.
         if (nr < 0 || nc < 0 || nr >= state.size || nc >= state.size) continue;
-        if (!playable[nr][nc]) continue;
+        if (!cellAt(playable, nr, nc)) continue;
         const at = incoming.get(key(nr, nc)) ?? { r: nr, c: nc, dots: 0 };
         at.dots += times;
         incoming.set(key(nr, nc), at);
@@ -600,7 +601,7 @@ function explodeChain(
     // just wiped must not go off.
     const next = new Map<string, ExplodedCell>();
     for (const { r, c, dots } of incoming.values()) {
-      const cell = state.grid[r][c];
+      const cell = cellAt(state.grid, r, c);
       const before = cell.dots;
       // Arrivals up to this one leave the square short of four; this one fills
       // it, and every arrival after finds it burstable already.
@@ -650,8 +651,14 @@ interface Collected {
  */
 function noteInto(state: GameState, into: Map<string, CellUpdate>) {
   return (r: number, c: number) => {
-    const cell = state.grid[r][c];
-    into.set(key(r, c), { r, c, dots: cell.dots, owner: cell.owner, power: cell.power });
+    const cell = cellAt(state.grid, r, c);
+    into.set(key(r, c), {
+      r,
+      c,
+      dots: cell.dots,
+      owner: cell.owner,
+      ...(cell.power ? { power: cell.power } : null),
+    });
   };
 }
 
@@ -679,7 +686,8 @@ function applyEffect(
 ): ExplosionStep {
   const touched = new Map<string, CellUpdate>();
   const note = noteInto(state, touched);
-  const on = (r: number, c: number) => r >= 0 && c >= 0 && r < state.size && c < state.size && playable[r][c];
+  const on = (r: number, c: number) =>
+    r >= 0 && c >= 0 && r < state.size && c < state.size && cellAt(playable, r, c);
   /** Queue a burst for the wave after this one, or bump one already queued. */
   const queue = (r: number, c: number) => {
     const at = next.get(key(r, c));
@@ -693,7 +701,7 @@ function applyEffect(
    * on it has fired.
    */
   const collect = (r: number, c: number) => {
-    const cell = state.grid[r][c];
+    const cell = cellAt(state.grid, r, c);
     if (!cell.power) return;
     pending.push({ r, c, kind: cell.power });
     delete cell.power;
@@ -706,7 +714,7 @@ function applyEffect(
       // deliveries that collected this drop can themselves have carried the
       // square past four — in which case it goes off once more than it would
       // have.
-      const cell = state.grid[r][c];
+      const cell = cellAt(state.grid, r, c);
       cell.owner = byPlayer;
       cell.dots = 4;
       note(r, c);
@@ -719,7 +727,7 @@ function applyEffect(
         const nc = c + dc;
         if (!on(nr, nc)) continue;
         collect(nr, nc);
-        const cell = state.grid[nr][nc];
+        const cell = cellAt(state.grid, nr, nc);
         cell.dots = Math.min(cell.dots + 1, 4);
         cell.owner = byPlayer;
         note(nr, nc);
@@ -736,7 +744,7 @@ function applyEffect(
       const targets: [number, number][] = [];
       for (let rr = 0; rr < state.size; rr++) {
         for (let cc = 0; cc < state.size; cc++) {
-          const cell = state.grid[rr][cc];
+          const cell = cellAt(state.grid, rr, cc);
           if (cell.owner === null || cell.owner === byPlayer) continue;
           if (cell.dots > best) {
             best = cell.dots;
@@ -746,8 +754,8 @@ function applyEffect(
         }
       }
       if (targets.length > 0) {
-        const [tr, tc] = targets[deps?.rand?.(targets.length) ?? 0];
-        const cell = state.grid[tr][tc];
+        const [tr, tc] = at(targets, deps?.rand?.(targets.length) ?? 0);
+        const cell = cellAt(state.grid, tr, tc);
         cell.owner = byPlayer;
         note(tr, tc);
         if (cell.dots >= 4) queue(tr, tc);
@@ -761,7 +769,7 @@ function applyEffect(
         const nr = r + dr;
         const nc = c + dc;
         if (!on(nr, nc)) continue;
-        const cell = state.grid[nr][nc];
+        const cell = cellAt(state.grid, nr, nc);
         if (cell.owner !== null) continue;
         collect(nr, nc);
         cell.owner = byPlayer;
@@ -776,7 +784,7 @@ function applyEffect(
       const wipe = (wr: number, wc: number) => {
         if (!on(wr, wc)) return;
         collect(wr, wc);
-        const cell = state.grid[wr][wc];
+        const cell = cellAt(state.grid, wr, wc);
         cell.owner = null;
         cell.dots = 0;
         note(wr, wc);
@@ -791,7 +799,7 @@ function applyEffect(
       // reads owners only.
       for (let rr = 0; rr < state.size; rr++) {
         for (let cc = 0; cc < state.size; cc++) {
-          const cell = state.grid[rr][cc];
+          const cell = cellAt(state.grid, rr, cc);
           if (cell.owner === null) continue;
           cell.dots -= 1;
           if (cell.dots <= 0) {
@@ -860,7 +868,7 @@ function dropPowerUp(state: GameState, deps?: MoveDeps): CellUpdate | null {
   let live = 0;
   for (let r = 0; r < state.size; r++) {
     for (let c = 0; c < state.size; c++) {
-      const cell = state.grid[r][c];
+      const cell = cellAt(state.grid, r, c);
       if (cell.power) live++;
       // The mask, not merely emptiness: a hole has `owner: null` too, and a
       // drop in one would be invisible — nothing draws it — and uncollectable,
@@ -875,11 +883,11 @@ function dropPowerUp(state: GameState, deps?: MoveDeps): CellUpdate | null {
   // the board — what is already down stays down, and only the next is refused.
   if (live >= activeCount(state)) return null;
   if (free.length === 0) return null;
-  const [r, c] = free[deps?.rand?.(free.length) ?? 0];
+  const [r, c] = at(free, deps?.rand?.(free.length) ?? 0);
   // Drawn at spawn rather than at collection, which visibility forces: the icon
   // has to be decided before it can be drawn.
   const kind = deps?.chaos?.force ?? drawPowerUp(deps?.rand?.(POWER_UP_WEIGHT_TOTAL) ?? 0);
-  state.grid[r][c].power = kind;
+  cellAt(state.grid, r, c).power = kind;
   return { r, c, dots: 0, owner: null, power: kind };
 }
 
@@ -910,7 +918,7 @@ function advancePlacement(state: GameState, deps?: MoveDeps): void {
   const from = Math.max(0, teamOf(state, state.currentTurn));
   for (let i = 1; i <= n; i++) {
     const t = (from + i) % n;
-    const team = state.teams[t];
+    const team = at(state.teams, t);
     if (team.status === "active" && team.placed < quota && takeTurn(state, t)) return;
   }
   state.phase = "playing";
@@ -944,16 +952,16 @@ export function advanceTurn(state: GameState): void {
   const from = Math.max(0, teamOf(state, state.currentTurn));
   for (let i = 1; i <= n; i++) {
     const t = (from + i) % n;
-    if (state.teams[t].status === "active" && takeTurn(state, t)) return;
+    if (at(state.teams, t).status === "active" && takeTurn(state, t)) return;
   }
 }
 
 /** A team knocked off the board: it and everyone still playing for it are out. */
 function eliminateTeam(state: GameState, t: number): void {
-  const team = state.teams[t];
+  const team = at(state.teams, t);
   team.status = "eliminated";
   for (const m of team.members) {
-    if (state.players[m].status === "active") state.players[m].status = "eliminated";
+    if (at(state.players, m).status === "active") at(state.players, m).status = "eliminated";
   }
 }
 
@@ -1004,7 +1012,7 @@ function checkWinner(state: GameState): void {
   });
   if (activeTeams.length <= 1) {
     state.phase = "ended";
-    state.winner = activeTeams.length === 1 ? activeTeams[0] : null;
+    state.winner = activeTeams.length === 1 ? at(activeTeams, 0) : null;
   }
 }
 
@@ -1025,8 +1033,8 @@ export function abandonPlayer(state: GameState, playerIndex: number): void {
   if (!p || p.status !== "active" || state.phase === "ended") return;
   p.status = "abandoned";
   const t = p.team;
-  const team = state.teams[t];
-  const partnerLeft = team.members.some((m) => state.players[m].status === "active");
+  const team = at(state.teams, t);
+  const partnerLeft = team.members.some((m) => at(state.players, m).status === "active");
   if (partnerLeft) {
     // The team keeps its move: a partner takes the turn the leaver was on.
     if (state.currentTurn === playerIndex) takeTurn(state, t);
@@ -1051,7 +1059,7 @@ export function abandonTeam(state: GameState, t: number): void {
   const team = state.teams[t];
   if (!team || team.status !== "active" || state.phase === "ended") return;
   for (const m of team.members) {
-    if (state.players[m].status === "active") state.players[m].status = "abandoned";
+    if (at(state.players, m).status === "active") at(state.players, m).status = "abandoned";
   }
   team.status = "abandoned";
   state.knockouts.push([t]);

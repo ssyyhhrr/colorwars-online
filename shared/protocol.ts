@@ -101,8 +101,8 @@ export interface ServerToClientEvents {
 
 /** What the server keeps on each socket. */
 export interface SocketData {
-  roomCode?: string;
-  playerId?: string;
+  roomCode?: string | undefined;
+  playerId?: string | undefined;
 }
 
 /**

@@ -28,6 +28,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyMove, createGame, isEnded, placementBlocked } from "../shared/game";
 import type { Callout, GameState } from "../shared/types";
+import { at, cellAt } from "../shared/at";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = join(root, "tests", "callout-line.json");
@@ -60,7 +61,7 @@ function legalMoves(state: GameState, seat: number): [number, number][] {
   const out: [number, number][] = [];
   for (let r = 0; r < state.size; r++) {
     for (let c = 0; c < state.size; c++) {
-      const cell = state.grid[r][c];
+      const cell = cellAt(state.grid, r, c);
       if (state.phase === "placement") {
         if (cell.owner === null && !placementBlocked(state, r, c)) out.push([r, c]);
       } else if (cell.owner === seat) out.push([r, c]);
@@ -88,7 +89,7 @@ function playout(random: () => number): Playout {
     const seat = state.currentTurn;
     const options = legalMoves(state, seat);
     if (options.length === 0) break;
-    const [r, c] = options[Math.floor(random() * options.length)];
+    const [r, c] = at(options, Math.floor(random() * options.length));
     const outcome = applyMove(state, seat, r, c);
     if (!outcome.ok) throw new Error(`the search played an illegal move: ${outcome.error}`);
     moves.push([seat, r, c]);
@@ -134,7 +135,7 @@ function fixtureFrom({ moves, thrown }: Playout) {
       count: 1,
     },
     { afterMove: fizzle.afterMove, seat: fizzle.callout.seat, kind: "not-enough", count: 1 },
-    { afterMove: bangAt, seat: run[0].seat, kind: "bang", count: run.length },
+    { afterMove: bangAt, seat: at(run, 0).seat, kind: "bang", count: run.length },
   ];
   expect.sort((a, b) => a.afterMove - b.afterMove);
 

@@ -1,3 +1,4 @@
+import { cellAt } from "./at";
 /**
  * The silhouettes a board can be cut into.
  *
@@ -128,7 +129,7 @@ export const MAP_SHAPES: MapShape[] = [
     mask: (size, r, c) => {
       const rows = HEART[size];
       if (!rows) throw new Error(`No heart drawn for a ${size}-wide board`);
-      return rows[r][c] === "#";
+      return rows[r]?.[c] === "#";
     },
   },
 ];
@@ -174,5 +175,5 @@ export function playableMask(id: string, size: number): boolean[][] {
 /** Is this square part of the map? Off the board counts as not. */
 export function isPlayable(id: string, size: number, r: number, c: number): boolean {
   if (r < 0 || c < 0 || r >= size || c >= size) return false;
-  return playableMask(id, size)[r][c];
+  return cellAt(playableMask(id, size), r, c);
 }

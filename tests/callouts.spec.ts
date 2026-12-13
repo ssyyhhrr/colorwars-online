@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { at } from "../shared/at";
 
 /**
  * Two real browsers, one real room, and a recorded line of play that is known
@@ -138,7 +139,7 @@ test("callouts rise off the mover chip through a recorded game", async ({ browse
   const pages = [host.page, guest.page];
 
   for (let n = 1; n <= fixture.moves.length; n++) {
-    const [seat, r, c] = fixture.moves[n - 1];
+    const [seat, r, c] = at(fixture.moves, n - 1);
     // Every assertion on this move, with the wave-timed BANG run first: it is
     // gone by the time the settle callouts arrive, so a screenshot taken after
     // one of those would have missed it.
@@ -170,9 +171,16 @@ test("callouts rise off the mover chip through a recorded game", async ({ browse
       const box = await host.page.locator(".chips").boundingBox();
       await host.page.screenshot({
         path: testInfo.outputPath(`move-${n}-${e.kind}.png`),
-        clip: box
-          ? { x: box.x - 8, y: Math.max(0, box.y - 60), width: box.width + 16, height: box.height + 68 }
-          : undefined,
+        ...(box
+          ? {
+              clip: {
+                x: box.x - 8,
+                y: Math.max(0, box.y - 60),
+                width: box.width + 16,
+                height: box.height + 68,
+              },
+            }
+          : null),
       });
     }
 

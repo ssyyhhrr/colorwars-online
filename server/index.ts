@@ -57,7 +57,7 @@ if (fs.existsSync(clientDist)) {
    * room on it — falls straight through to the file on disk.
    */
   app.get(["/", "/index.html"], (req, res, next) => {
-    const room = roomFacts(req.query.room);
+    const room = roomFacts(req.query["room"]);
     if (!room) return next();
     // What this says stops being true when the room does, which could be in a
     // few minutes. Nothing in front of us should be keeping a copy.
@@ -78,7 +78,7 @@ if (fs.existsSync(clientDist)) {
 // A host that assigns PORT routes traffic to exactly that port, so wandering to
 // another one would leave the app silently unreachable. Only scan when we picked
 // the port ourselves.
-const assignedPort = process.env.PORT ? Number(process.env.PORT) : null;
+const assignedPort = process.env["PORT"] ? Number(process.env["PORT"]) : null;
 const preferred = assignedPort ?? DEFAULT_PORT;
 
 listenWithFallback(httpServer, {
@@ -90,7 +90,7 @@ listenWithFallback(httpServer, {
     console.log(`Color Wars Online server listening on http://localhost:${port}`);
     // Machine-readable line for scripts/dev.ts, which needs the real port to
     // point the Vite proxy at it.
-    if (process.env.COLORWARS_ANNOUNCE_PORT === "1") console.log(`COLORWARS_PORT=${port}`);
+    if (process.env["COLORWARS_ANNOUNCE_PORT"] === "1") console.log(`COLORWARS_PORT=${port}`);
   })
   .catch((err: Error) => {
     console.error(err.message);

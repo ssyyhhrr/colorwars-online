@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { at } from "../shared/at";
 
 /**
  * Two real browsers, one real room, and a recorded line of play that is known to
@@ -133,11 +134,11 @@ test("walking out mid-cascade waits for the board before the result goes up", as
   ]);
   const { cascade } = fixture;
   // The one whose cascade it is stays to watch it; the other walks out of it.
-  const stayer = bySeat.get(fixture.moves[cascade.afterMove - 1][0])!;
+  const stayer = bySeat.get(at(fixture.moves, cascade.afterMove - 1)[0])!;
   const leaver = stayer === host ? guest : host;
 
   for (let n = 1; n <= fixture.moves.length; n++) {
-    const [seat, r, c] = fixture.moves[n - 1];
+    const [seat, r, c] = at(fixture.moves, n - 1);
     if (n === cascade.afterMove) await watchScreen(stayer.page);
     const mover = bySeat.get(seat);
     expect(mover, `no browser holds seat ${seat}`).toBeTruthy();
@@ -161,7 +162,7 @@ test("walking out mid-cascade waits for the board before the result goes up", as
   // Every wave, in order, before the result: the walkout cut none of them.
   const before = trail.filter((s) => !s.ended).map((s) => s.counts);
   const waves = before.filter((c, i) => i === 0 || JSON.stringify(c) !== JSON.stringify(before[i - 1]));
-  expect(waves).toEqual([trail[0].counts, ...cascade.counts]);
+  expect(waves).toEqual([at(trail, 0).counts, ...cascade.counts]);
 
   // And the result no sooner than the last of them.
   const lastWave = JSON.stringify(cascade.counts[cascade.counts.length - 1]);

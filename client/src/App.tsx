@@ -996,7 +996,8 @@ export default function App() {
       // The mover's colour for as long as their move owns the board, which is
       // what the callout's halo has always assumed — and what stops the page
       // turning the winner's colour at the head of the deciding cascade.
-      pageBg = colorFor(game.players[moveEvent.move.playerIndex].color).page;
+      const mover = game.players[moveEvent.move.playerIndex];
+      pageBg = mover ? colorFor(mover.color).page : NEUTRAL_PAGE;
     } else if (game.phase === "ended") {
       // The winner is a team — one seat's worth of one, in free-for-all.
       const winner = game.winner != null ? game.teams[game.winner] : null;

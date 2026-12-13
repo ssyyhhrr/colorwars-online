@@ -91,7 +91,10 @@ function applyUpdates(grid: Cell[][], updates: CellUpdate[]): Cell[][] {
     // The drop marker comes across with everything else, and absent means gone:
     // a wave that collects one has to clear its icon, and the drop that lands at
     // the end of a move has to plant one.
-    next[u.r][u.c] = { owner: u.owner, dots: u.dots, power: u.power };
+    // Off the edge only if the board on screen is narrower than the one the
+    // update was written against, which the next whole board puts right.
+    const row = next[u.r];
+    if (row) row[u.c] = { owner: u.owner, dots: u.dots, ...(u.power ? { power: u.power } : null) };
   }
   return next;
 }
@@ -108,10 +111,10 @@ function applyUpdates(grid: Cell[][], updates: CellUpdate[]): Cell[][] {
  */
 function dirsFrom(r: number, c: number, size: number, mask: boolean[][]): Dir[] {
   const out: Dir[] = [];
-  if (r > 0 && mask[r - 1][c]) out.push("up");
-  if (r < size - 1 && mask[r + 1][c]) out.push("down");
-  if (c > 0 && mask[r][c - 1]) out.push("left");
-  if (c < size - 1 && mask[r][c + 1]) out.push("right");
+  if (r > 0 && mask[r - 1]?.[c]) out.push("up");
+  if (r < size - 1 && mask[r + 1]?.[c]) out.push("down");
+  if (c > 0 && mask[r]?.[c - 1]) out.push("left");
+  if (c < size - 1 && mask[r]?.[c + 1]) out.push("right");
   return out;
 }
 
@@ -477,7 +480,8 @@ export default function Board({
       // were shown. The board is well clear of that floor as things stand.
       const perSound = Math.max(perStep, CAPTURE_GAP_MS);
       setDotMoveMs(Math.round(squareUp * 0.94));
-      const color = colorFor(game.players[move.playerIndex].color).main;
+      const mover = game.players[move.playerIndex];
+      const color = mover ? colorFor(mover.color).main : GREY.main;
 
       // Sorted into the moments they belong to before any timer is set: a wave
       // callout rides the landing of its wave, and one with no wave waits for
@@ -690,7 +694,7 @@ export default function Board({
     const out = new Set<string>();
     for (let r = 0; r < game.size; r++) {
       for (let c = 0; c < game.size; c++) {
-        if (game.grid[r][c].owner === null && placementBlocked(game, r, c)) {
+        if (game.grid[r]?.[c]?.owner === null && placementBlocked(game, r, c)) {
           out.add(cellKey(r, c));
         }
       }
@@ -781,7 +785,8 @@ export default function Board({
       : isEnded(game)
         ? -1
         : teamOf(game, game.currentTurn);
-  const activeTint = activeTeam >= 0 ? colorFor(game.teams[activeTeam].color).tint : undefined;
+  const activeTeamColor = game.teams[activeTeam]?.color;
+  const activeTint = activeTeamColor === undefined ? undefined : colorFor(activeTeamColor).tint;
 
   // The square play was last on, marked in the colour of whoever put it there —
   // their team's colour, which is theirs.
@@ -854,8 +859,8 @@ export default function Board({
   const toggle = (r: number, c: number) =>
     setPremove((p) => {
       if (p && p.r === r && p.c === c) return null;
-      const { owner, dots } = game.grid[r][c];
-      return { r, c, owner, dots };
+      const cell = game.grid[r]?.[c];
+      return cell ? { r, c, owner: cell.owner, dots: cell.dots } : p;
     });
 
   return (
@@ -887,7 +892,7 @@ export default function Board({
           // by a square. Deliberately not a `<button>` and deliberately without
           // a label: it is not a square, so it should be neither announced nor
           // tabbed to.
-          if (!playable[r][c]) {
+          if (!playable[r]?.[c]) {
             return <div key={key} className="cell void" aria-hidden="true" />;
           }
           // Closed to an opening — either somebody has already opened within two
@@ -905,7 +910,8 @@ export default function Board({
           // Read off the game rather than off the board on screen: what they are
           // choosing is a move for later, so it is the settled square that is
           // theirs to choose, not whatever a cascade is passing through now.
-          const premovable = canQueue && !clickable && targetable(game.grid[r][c], myPhase, myTeam) && !shut;
+          const premovable =
+            canQueue && !clickable && targetable(game.grid[r]?.[c], myPhase, myTeam) && !shut;
           const premoved = premove?.r === r && premove?.c === c;
           // Whose it is: a team's in team mode, where a circle has no single
           // owner, and the player's otherwise — the same index there.

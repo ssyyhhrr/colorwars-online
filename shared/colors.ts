@@ -1,3 +1,5 @@
+import { at } from "./at";
+
 export interface PlayerColor {
   name: string;
   /** Circle fill. */
@@ -31,7 +33,7 @@ export const NEUTRAL_PAGE = "#e9e6da";
 
 /** Takes a player's colour, not their seat — the two stopped matching once colours could be chosen. */
 export function colorFor(color: number): PlayerColor {
-  return PLAYER_COLORS[color % PLAYER_COLORS.length];
+  return at(PLAYER_COLORS, color % PLAYER_COLORS.length);
 }
 
 export function isColorIndex(value: unknown): value is number {

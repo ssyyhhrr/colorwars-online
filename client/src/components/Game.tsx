@@ -298,7 +298,7 @@ export default function Game({
   const sideName = (t: number): string => {
     const team = game.teams[t];
     if (!team) return "";
-    return game.teamMode ? colorFor(team.color).name : (game.players[team.members[0]]?.name ?? "");
+    return game.teamMode ? colorFor(team.color).name : (game.players[team.members[0] ?? -1]?.name ?? "");
   };
   /** The members of a side, for naming a team after its colour: "Ann & Cat". */
   const memberNames = (t: number): string =>
@@ -465,14 +465,14 @@ export default function Game({
   function medalFor(t: number): number | null {
     if (!tournament) return null;
     if (settled) {
-      const place = settled[t];
+      const place = settled[t] ?? 0;
       // 0 until the team's place is locked in, so an untouched board carries no
       // medals at all.
       return place >= 1 && place <= 3 ? place : null;
     }
     // From round 2 on it is the cup's standings, frozen for the whole round —
     // one row per team, found by any of its members.
-    const ids = (game.teams[t]?.members ?? []).map((m) => game.players[m].id);
+    const ids = (game.teams[t]?.members ?? []).flatMap((m) => game.players[m]?.id ?? []);
     const row = frozen.find((s) => s.playerIds.some((id) => ids.includes(id)));
     if (!row || row.gone || row.place < 1 || row.place > 3) return null;
     return row.place;
@@ -555,7 +555,10 @@ export default function Game({
             is a team, and per team otherwise — a team shares its circles, its
             count and its clock, so one chip carries all three. */}
         {game.teams.map((team, t) => {
-          const members = team.members.map((m) => ({ seat: m, p: game.players[m] }));
+          const members = team.members.flatMap((m) => {
+            const p = game.players[m];
+            return p ? [{ seat: m, p }] : [];
+          });
           // Greyed the moment they drop, well before the game gives up on
           // them: their circles only turn when the turn reaches them, so
           // until then the chip is the only sign they are gone. A team only
@@ -577,7 +580,7 @@ export default function Game({
           ]
             .filter(Boolean)
             .join(" ");
-          const solo = members.length === 1 ? members[0].p : null;
+          const solo = members.length === 1 ? (members[0]?.p ?? null) : null;
           return (
             <div
               key={members.map(({ p }) => p.id).join()}
@@ -770,11 +773,11 @@ export default function Game({
                 const mine = tournament.championIds.includes(playerId);
                 const teamCup = champions.some((c) => c.names.length > 1);
                 if (mine) return <h3>{teamCup ? "Your team wins" : "You win"} the tournament! 🎉</h3>;
-                if (teamCup && champions.length === 1) {
+                const [champion] = champions;
+                if (teamCup && champion && champions.length === 1) {
                   return (
                     <h3>
-                      {colorFor(champions[0].color).name} wins the tournament —{" "}
-                      {champions[0].names.join(" & ")}
+                      {colorFor(champion.color).name} wins the tournament — {champion.names.join(" & ")}
                     </h3>
                   );
                 }
@@ -835,9 +838,9 @@ export default function Game({
                   // held back until the board has finished showing how it was
                   // earned. "In this room" is what stops a 1 reading as a broken
                   // lifetime stat.
-                  const total = roomPlayers.find(
-                    (p) => p.id === game.players[game.teams[game.winner!].members[0]].id,
-                  )?.wins;
+                  const winners = game.winner === null ? undefined : game.teams[game.winner];
+                  const firstId = game.players[winners?.members[0] ?? -1]?.id;
+                  const total = roomPlayers.find((p) => p.id === firstId)?.wins;
                   return total ? (
                     <p className="win-total">
                       🏆 {total} {total === 1 ? "win" : "wins"} in this room

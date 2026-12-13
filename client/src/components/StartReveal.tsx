@@ -12,7 +12,7 @@ const POINTER = 0;
 /** Where names sit, far enough out to clear the needle's tip. */
 const NAME_R = 78;
 
-const point = (deg: number, radius: number) => {
+const point = (deg: number, radius: number): [number, number] => {
   const rad = ((deg - 90) * Math.PI) / 180;
   return [radius * Math.cos(rad), radius * Math.sin(rad)];
 };
@@ -155,7 +155,7 @@ export default function StartReveal({
             >
               {game.teams.map((team, i) => {
                 const names = team.members.map((m) => game.players[m]?.name ?? "");
-                const label = game.teamMode ? names.join(" & ") : names[0];
+                const label = game.teamMode ? names.join(" & ") : (names[0] ?? "");
                 const from = i * seg;
                 const mid = from + seg / 2;
                 const [tx, ty] = point(mid, NAME_R);

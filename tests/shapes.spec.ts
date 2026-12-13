@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { MAP_SHAPES, playableMask } from "../shared/mapShapes";
 import { applyMove, createGame, gridSizeFor, placementBlocked } from "../shared/game";
+import { at, cellAt } from "../shared/at";
 
 /**
  * The guard behind the map shapes, and the reason there is no runtime fallback
@@ -57,7 +58,7 @@ function oneRegion(shapeId: string, size: number): boolean {
   let start: [number, number] | null = null;
   for (let r = 0; r < size; r++) {
     for (let c = 0; c < size; c++) {
-      if (!mask[r][c]) continue;
+      if (!cellAt(mask, r, c)) continue;
       total++;
       start ??= [r, c];
     }
@@ -71,7 +72,7 @@ function oneRegion(shapeId: string, size: number): boolean {
       const nr = r + dr;
       const nc = c + dc;
       if (nr < 0 || nc < 0 || nr >= size || nc >= size) continue;
-      if (!mask[nr][nc]) continue;
+      if (!cellAt(mask, nr, nc)) continue;
       const k = `${nr},${nc}`;
       if (seen.has(k)) continue;
       seen.add(k);
@@ -103,7 +104,7 @@ function seatEveryone(shapeId: string, players: number): number {
       }
     }
     if (open.length === 0) return seat;
-    const [r, c] = open[Math.floor(Math.random() * open.length)];
+    const [r, c] = at(open, Math.floor(Math.random() * open.length));
     // A refusal here would mean the two rules disagree, which is a wedge of its
     // own: the seat would hold the turn with a square it was told it could take.
     if (!applyMove(game, seat, r, c).ok) return seat;

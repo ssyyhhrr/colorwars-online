@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { at } from "../shared/at";
 
 /**
  * Two real browsers, one real room, and a recorded line of play that is known to
@@ -166,7 +167,7 @@ test("the chips step with the waves and grey on the one that empties a seat", as
   const { decider } = fixture;
 
   for (let n = 1; n <= fixture.moves.length; n++) {
-    const [seat, r, c] = fixture.moves[n - 1];
+    const [seat, r, c] = at(fixture.moves, n - 1);
     // The deciding move is the one being watched; everything before it is
     // replay, and its chips are nobody's business.
     if (n === decider.afterMove) for (const page of pages) await watchChips(page);
@@ -198,12 +199,12 @@ test("the chips step with the waves and grey on the one that empties a seat", as
     const trail = tidy(await seenChips(page));
     // Nobody is out before the deciding move: a knockout ends a two-player game,
     // so anything greyed here would be greyed too early by definition.
-    expect(trail[0].out, "the row should start with nobody shown out").toEqual([]);
+    expect(at(trail, 0).out, "the row should start with nobody shown out").toEqual([]);
 
     // What the board should have shown: the row as it stood, then one state per
     // wave, with the grey arriving on the wave that empties the seat.
     const expected = tidy([
-      trail[0],
+      at(trail, 0),
       ...decider.counts.map((counts, i) => ({
         counts,
         out: i + 1 >= decider.outAfterWave ? [decider.outSeat] : [],

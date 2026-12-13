@@ -8,7 +8,7 @@ const root = dirname(fileURLToPath(import.meta.url));
 
 // scripts/dev.ts sets this to the port the game server actually bound to, which
 // may not be 3001 if something else already had it.
-const serverPort = Number(process.env.COLORWARS_SERVER_PORT) || 3001;
+const serverPort = Number(process.env["COLORWARS_SERVER_PORT"]) || 3001;
 
 /**
  * Stamps every build with an id of its own: baked into the bundle as

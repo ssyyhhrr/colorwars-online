@@ -63,7 +63,7 @@ const ESCAPES: Record<string, string> = {
  * whole of what could break out of one; an apostrophe is safe where it sits.
  */
 function escapeAttr(value: string): string {
-  return value.replace(/[&<>"]/g, (ch) => ESCAPES[ch]);
+  return value.replace(/[&<>"]/g, (ch) => ESCAPES[ch] ?? ch);
 }
 
 /** Is the page still carrying the tag we are about to go looking for? */

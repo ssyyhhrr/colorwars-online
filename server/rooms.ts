@@ -29,6 +29,7 @@ import type {
   TournamentView,
 } from "../shared/types";
 import type { ClientToServerEvents, ServerToClientEvents, SocketData, Untrusted } from "../shared/protocol";
+import { at } from "../shared/at";
 
 /** The server's Socket.IO types: the client's events as they arrive, untrusted. */
 export type Server = IOServer<
@@ -73,7 +74,7 @@ const HOST_HOLD_MS = 60_000;
  * Nothing sets it in production, and an unset or unreadable value falls back to
  * the real one rather than to zero.
  */
-const EMPTY_ROOM_TTL_MS = Number(process.env.COLORWARS_EMPTY_ROOM_MS) || 5 * 60_000;
+const EMPTY_ROOM_TTL_MS = Number(process.env["COLORWARS_EMPTY_ROOM_MS"]) || 5 * 60_000;
 
 /**
  * Chaos mode's dev overrides: how often a drop lands, and which of the six it
@@ -84,8 +85,8 @@ const EMPTY_ROOM_TTL_MS = Number(process.env.COLORWARS_EMPTY_ROOM_MS) || 5 * 60_
  * a schedule of zero or a kind that does not exist.
  */
 const CHAOS_RULES = {
-  every: Number(process.env.COLORWARS_CHAOS_EVERY) || null,
-  force: POWER_UPS.find((p) => p.kind === process.env.COLORWARS_CHAOS_FORCE)?.kind ?? null,
+  every: Number(process.env["COLORWARS_CHAOS_EVERY"]) || null,
+  force: POWER_UPS.find((p) => p.kind === process.env["COLORWARS_CHAOS_FORCE"])?.kind ?? null,
 };
 
 interface RoomPlayer {
@@ -321,7 +322,9 @@ function shuffled<T>(items: T[]): T[] {
   const out = [...items];
   for (let i = out.length - 1; i > 0; i--) {
     const j = randomInt(i + 1);
-    [out[i], out[j]] = [out[j], out[i]];
+    const swap = at(out, i);
+    out[i] = at(out, j);
+    out[j] = swap;
   }
   return out;
 }
@@ -369,7 +372,7 @@ function tournamentView(room: Room): TournamentView | null {
   // entrant of a colour together, in the order they entered.
   const sides: { id: string; name: string; color: number }[][] = [];
   for (const e of t.entrants) {
-    const side = t.teamMode ? sides.find((g) => g[0].color === e.color) : undefined;
+    const side = t.teamMode ? sides.find((g) => at(g, 0).color === e.color) : undefined;
     if (side) side.push(e);
     else sides.push([e]);
   }
@@ -382,7 +385,7 @@ function tournamentView(room: Room): TournamentView | null {
     return {
       playerIds: members.map((e) => e.id),
       names: members.map((e) => e.name),
-      color: members[0].color,
+      color: at(members, 0).color,
       points,
       gained: played ? t.gained.get(played.id)! : null,
       place: 0,
@@ -460,7 +463,7 @@ function settleClock(room: Room): void {
   clock.startsIn = 0;
   // One clock per team, whichever member is spending it.
   const team = clock.running;
-  clock.remaining[team] = Math.max(0, clock.remaining[team] - (now - room.clockSince));
+  clock.remaining[team] = Math.max(0, at(clock.remaining, team) - (now - room.clockSince));
   room.clockSince = now;
 }
 
@@ -556,7 +559,7 @@ function clearDisconnects(room: Room): void {
  * the cup; one who reloaded the page was evicted from it. That is the shape of
  * every refusal added here, which is why there is only one.
  */
-function rejoinRefusal(room: Room, player: RoomPlayer): string | null {
+function rejoinRefusal(player: RoomPlayer): string | null {
   // Whatever the room is doing. They chose to give the seat up, or the host
   // took it off them, and no later board hands it back.
   if (player.leftForGood) return "You are out of this game";
@@ -607,7 +610,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // a team, and every member of it takes the win — one of them, in
     // free-for-all.
     const winners = new Set(
-      game.winner === null ? [] : game.teams[game.winner].members.map((m) => game.players[m].id),
+      game.winner === null ? [] : at(game.teams, game.winner).members.map((m) => at(game.players, m).id),
     );
     for (const p of room.players) {
       if (winners.has(p.id)) {
@@ -712,7 +715,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     } else {
       // Places are per team; every member banks their team's.
       const gained = new Map<string, number>();
-      game.players.forEach((p) => gained.set(p.id, pointsForPlace(places[p.team])));
+      game.players.forEach((p) => gained.set(p.id, pointsForPlace(at(places, p.team))));
       for (const [id, points] of gained) t.points.set(id, (t.points.get(id) ?? 0) + points);
       // Only the seats that were dealt into this round, so an entrant who was
       // not in it shows no figure rather than a nought they never played for.
@@ -725,7 +728,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       const champions =
         game.winner === null
           ? leadersOf(t).map((e) => e.id)
-          : game.teams[game.winner].members.map((m) => game.players[m].id);
+          : at(game.teams, game.winner).members.map((m) => at(game.players, m).id);
       finishCup(room, champions);
     } else if (t.round < t.rounds && sidesIn(t, eligibleEntrants(t)) >= MIN_PLAYERS) {
       armRoundTimer(room);
@@ -947,9 +950,12 @@ export function registerHandlers(io: Server, socket: Socket): void {
     clock.running = team;
     clock.startsIn = held;
     room.clockSince = Date.now() + held;
-    room.clockTimer = setTimeout(() => {
-      if (rooms.get(room.code) === room && room.game === game) flagPlayer(room, team);
-    }, held + clock.remaining[team]);
+    room.clockTimer = setTimeout(
+      () => {
+        if (rooms.get(room.code) === room && room.game === game) flagPlayer(room, team);
+      },
+      held + at(clock.remaining, team),
+    );
   }
 
   /**
@@ -1260,7 +1266,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // The room was left with a seat nobody is in that everybody still reads as
     // connected, so nothing ever emptied it and it stayed in memory, holding
     // its code, for the life of the process.
-    const refusal = rejoinRefusal(room, player);
+    const refusal = rejoinRefusal(player);
     if (refusal) return cb({ ok: false, error: refusal });
     // The connection asking is already the one in the chair. A client asks on
     // every fresh connection, and a tab whose connect effect runs twice asks
@@ -1327,7 +1333,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       // The board can have moved on, or the table given up on this seat, in the
       // seconds it took to knock — and a claim that was good when it arrived is
       // not one now.
-      const moved = rejoinRefusal(room, player);
+      const moved = rejoinRefusal(player);
       if (moved) return cb({ ok: false, error: moved });
       // The seat lets go of the old connection before the connection is cut, so
       // that its departure is a no-op: `handleDeparture` only acts for a socket
@@ -1374,7 +1380,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       // and the next departure stamps it with the current move — so a refresh,
       // a second rejoin or a second tab taking the seat would find it
       // "unmoved" and hand it back to life several moves late.
-      if (seat >= 0 && !restored && room.game.players[seat].status === "abandoned") {
+      if (seat >= 0 && !restored && at(room.game.players, seat).status === "abandoned") {
         player.forfeited = true;
       }
       // Play is about to resume. If the turn is sitting on somebody else who
@@ -1651,7 +1657,8 @@ export function registerHandlers(io: Server, socket: Socket): void {
     room.moves += 1;
     // A finished move buys its increment back — banked to the team's clock.
     if (room.game.clock && room.timeControl) {
-      room.game.clock.remaining[teamOf(room.game, seat)] += room.timeControl.incrementMs;
+      const team = teamOf(room.game, seat);
+      room.game.clock.remaining[team] = at(room.game.clock.remaining, team) + room.timeControl.incrementMs;
     }
     // The turn has moved on and may have landed on someone who is away for the
     // second time. Fold that into this same update: a separate one would
@@ -1857,7 +1864,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
 
     const game = room.game!;
     const seat = seatOf(game, playerId);
-    const inPlay = seat >= 0 && game.players[seat].status === "active" && game.phase !== "ended";
+    const inPlay = seat >= 0 && at(game.players, seat).status === "active" && game.phase !== "ended";
 
     if (inPlay && explicit) {
       // Leaving on purpose: no grace period, circles go grey immediately, and
@@ -1893,7 +1900,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
       reassignHost(room);
       syncClock(room);
       if (dropped.length) {
-        broadcastGame(room, gameUpdate(room, { reason: "abandon", abandonedPlayer: dropped[0] }));
+        broadcastGame(room, gameUpdate(room, { reason: "abandon", abandonedPlayer: at(dropped, 0) }));
       }
     } else {
       reassignHost(room);

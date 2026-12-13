@@ -32,7 +32,7 @@ async function waitForHealth(url: string): Promise<void> {
 }
 
 async function main(): Promise<number> {
-  if (process.env.E2E_URL) {
+  if (process.env["E2E_URL"]) {
     const suite = run(["scripts/e2e.ts"]);
     return new Promise((resolve) => suite.on("exit", (code) => resolve(code ?? 1)));
   }
