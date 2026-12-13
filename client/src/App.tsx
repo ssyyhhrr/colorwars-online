@@ -91,10 +91,12 @@ interface Session {
 
 type Seats = Record<string, Session & { at: number }>;
 
-function isSession(held: any): held is Session {
+function isSession(held: unknown): held is Session {
   // A session saved before seats had a key of their own has nothing that can
   // reclaim one, so it is not a session any more.
-  return typeof held?.code === "string" && typeof held?.token === "string";
+  if (typeof held !== "object" || held === null) return false;
+  const { code, token } = held as Partial<Record<keyof Session, unknown>>;
+  return typeof code === "string" && typeof token === "string";
 }
 
 function storeSeats(seats: Seats): void {
@@ -103,7 +105,7 @@ function storeSeats(seats: Seats): void {
 
 /** Every seat still worth remembering, keyed by room code. */
 function loadSeats(): Seats {
-  let raw: any = null;
+  let raw: unknown = null;
   try {
     raw = JSON.parse(localStorage.getItem(SEATS_KEY) ?? "null");
   } catch {
@@ -113,7 +115,7 @@ function loadSeats(): Seats {
   const seats: Seats = {};
   let changed = false;
   for (const [code, held] of Object.entries(raw && typeof raw === "object" ? raw : {})) {
-    const at = (held as any)?.at;
+    const at = typeof held === "object" && held !== null ? (held as { at?: unknown }).at : undefined;
     if (isSession(held) && held.code === code && typeof at === "number" && now - at < SEAT_TTL_MS) {
       seats[code] = { code, token: held.token, name: held.name, at };
     } else {
@@ -126,7 +128,7 @@ function loadSeats(): Seats {
   if (legacy !== null) {
     localStorage.removeItem(LEGACY_SESSION_KEY);
     try {
-      const old = JSON.parse(legacy);
+      const old: unknown = JSON.parse(legacy);
       if (isSession(old) && !seats[old.code]) {
         seats[old.code] = { code: old.code, token: old.token, name: old.name, at: now };
         changed = true;
@@ -508,7 +510,7 @@ export default function App() {
   /** Enter a room as a watcher: full view of the game, no seat at the table. */
   const spectate = useCallback(
     (code: string, note?: string) => {
-      socket.emit("room:spectate", { code }, (res: any) => {
+      socket.emit("room:spectate", { code }, (res) => {
         if (!res?.ok) {
           // There is nothing to watch. Home, rather than a toast over whatever
           // this tab happened to be showing — which after a sleeping phone is a
@@ -542,7 +544,7 @@ export default function App() {
    */
   const rejoinSeat = useCallback(
     (session: Session, onGone: (error?: string) => void) => {
-      socket.emit("room:rejoin", { code: session.code, token: session.token }, (res: any) => {
+      socket.emit("room:rejoin", { code: session.code, token: session.token }, (res) => {
         if (!res?.ok) {
           // Another tab holds the seat, and has answered the server to say so —
           // which is why there is nothing to retry here. A seat still held by a
@@ -582,7 +584,7 @@ export default function App() {
           // or a grey chip with no explanation reads as the app having lost
           // their seat. A cup says the next round is still theirs, because it
           // is — the seat they just reclaimed is what gets dealt into it.
-          const mine = res.game.players.find((p: any) => p.id === res.playerId);
+          const mine = res.game.players.find((p) => p.id === res.playerId);
           if (mine && mine.status !== "active" && res.game.phase !== "ended") {
             const cup = res.room.tournament;
             showToast(
@@ -611,7 +613,7 @@ export default function App() {
         rejoinSeat(held, () => joinRoom(code, name));
         return;
       }
-      socket.emit("room:join", { code, name }, (res: any) => {
+      socket.emit("room:join", { code, name }, (res) => {
         if (!res?.ok) {
           // The room is real but play is under way — watch it instead of
           // bouncing off a "game already started" error.
@@ -640,7 +642,7 @@ export default function App() {
   const followRoomLink = useCallback(() => {
     const code = urlRoomCode();
     if (code.length !== 4) return;
-    socket.emit("room:lookup", { code }, (res: any) => {
+    socket.emit("room:lookup", { code }, (res) => {
       if (!res?.ok) {
         // The code points at nothing, so neither does anything this tab is
         // still showing of it.
@@ -697,7 +699,11 @@ export default function App() {
           return;
         }
         spectatingRef.current = false;
-        const takeSeat = (res: any, token: string, name: string) => {
+        const takeSeat = (
+          res: { code: string; playerId: string; room: RoomView },
+          token: string,
+          name: string,
+        ) => {
           saveSession({ code: res.code, token, name });
           setPlayerId(res.playerId);
           setRoom(res.room);
@@ -712,7 +718,7 @@ export default function App() {
         };
         const joinFresh = () => {
           const name = savedName();
-          socket.emit("room:join", { code: view.code, name }, (res: any) => {
+          socket.emit("room:join", { code: view.code, name }, (res) => {
             if (!res?.ok) {
               // No seat for them (room filled up). Step out of the broadcast
               // channel too, or the next game would drag this screen along.
@@ -733,7 +739,7 @@ export default function App() {
           joinFresh();
           return;
         }
-        socket.emit("room:rejoin", { code: view.code, token: held.token }, (res: any) => {
+        socket.emit("room:rejoin", { code: view.code, token: held.token }, (res) => {
           if (res?.ok) return takeSeat(res, held.token, held.name);
           if (res?.alreadyConnected) {
             socket.emit("room:leave");
@@ -862,7 +868,7 @@ export default function App() {
   }, [followRoomLink, resetToHome, showToast, rejoinSeat, clearMoves, applyUpdate]);
 
   const createRoom = (name: string) => {
-    socket.emit("room:create", { name }, (res: any) => {
+    socket.emit("room:create", { name }, (res) => {
       if (!res?.ok) return showToast(res?.error ?? "Could not create room");
       saveSession({ code: res.code, token: res.token, name });
       setPlayerId(res.playerId);
@@ -874,13 +880,13 @@ export default function App() {
   };
 
   const startGame = () => {
-    socket.emit("game:start", (res: any) => {
+    socket.emit("game:start", (res) => {
       if (!res?.ok) showToast(res?.error ?? "Could not start the game");
     });
   };
 
   const makeMove = (r: number, c: number) => {
-    socket.emit("game:move", { r, c }, (res: any) => {
+    socket.emit("game:move", { r, c }, (res) => {
       if (!res?.ok && res?.error) showToast(res.error);
     });
   };
@@ -890,37 +896,37 @@ export default function App() {
   // The lobby paints the new colour only once the server has agreed to it, so
   // two players reaching for the same one never both appear to have won it.
   const chooseColor = (color: number) => {
-    socket.emit("room:color", { color }, (res: any) => {
+    socket.emit("room:color", { color }, (res) => {
       if (!res?.ok) showToast(res?.error ?? "Could not change colour");
     });
   };
 
   const chooseTimeControl = (id: string | null) => {
-    socket.emit("room:timeControl", { id }, (res: any) => {
+    socket.emit("room:timeControl", { id }, (res) => {
       if (!res?.ok) showToast(res?.error ?? "Could not set the time control");
     });
   };
 
   const chooseTournament = (rounds: number | null) => {
-    socket.emit("room:tournament", { rounds }, (res: any) => {
+    socket.emit("room:tournament", { rounds }, (res) => {
       if (!res?.ok) showToast(res?.error ?? "Could not set the tournament");
     });
   };
 
   const chooseMapShape = (id: string) => {
-    socket.emit("room:mapShape", { id }, (res: any) => {
+    socket.emit("room:mapShape", { id }, (res) => {
       if (!res?.ok) showToast(res?.error ?? "Could not set the map shape");
     });
   };
 
   const chooseChaos = (on: boolean) => {
-    socket.emit("room:chaos", { on }, (res: any) => {
+    socket.emit("room:chaos", { on }, (res) => {
       if (!res?.ok) showToast(res?.error ?? "Could not set chaos mode");
     });
   };
 
   const chooseTeams = (on: boolean) => {
-    socket.emit("room:teams", { on }, (res: any) => {
+    socket.emit("room:teams", { on }, (res) => {
       if (!res?.ok) showToast(res?.error ?? "Could not set teams");
     });
   };
@@ -930,7 +936,7 @@ export default function App() {
   // Skipping what is left of the leaderboard's countdown. The server refuses
   // unless one is actually running, so a stale button does nothing.
   const nextRound = () => {
-    socket.emit("game:nextRound", (res: any) => {
+    socket.emit("game:nextRound", (res) => {
       if (!res?.ok && res?.error) showToast(res.error);
     });
   };
@@ -938,7 +944,7 @@ export default function App() {
   // Only offered while the openings are still going down; the server holds that
   // line as well, so a stale button is refused rather than obeyed.
   const abortGame = () => {
-    socket.emit("game:abort", (res: any) => {
+    socket.emit("game:abort", (res) => {
       if (!res?.ok) showToast(res?.error ?? "Could not abort the game");
     });
   };

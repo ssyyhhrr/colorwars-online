@@ -1,4 +1,5 @@
-import { io } from "socket.io-client";
+import { type Socket, io } from "socket.io-client";
+import type { ClientToServerEvents, ServerToClientEvents } from "../../shared/protocol";
 
 /** Set by the build; null under the dev server. See `buildId` in vite.config.ts. */
 declare const __BUILD_ID__: string | null;
@@ -7,7 +8,7 @@ declare const __BUILD_ID__: string | null;
 const RELOADED_FOR_KEY = "colorwars-reloaded-for";
 
 // Same-origin in production; the Vite dev server proxies /socket.io to :3001.
-export const socket = io();
+export const socket: Socket<ServerToClientEvents, ClientToServerEvents> = io();
 
 /**
  * The server is running a different build from the one this page was loaded

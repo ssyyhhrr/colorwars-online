@@ -12,5 +12,13 @@
     "forceConsistentCasingInFileNames": true,
     "types": ["node"]
   },
-  "include": ["client/src", "server", "shared", "scripts"]
+  "include": [
+    "client/src",
+    "client/vite.config.ts",
+    "server",
+    "shared",
+    "scripts",
+    "tests",
+    "playwright.config.ts"
+  ]
 }

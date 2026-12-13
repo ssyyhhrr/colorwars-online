@@ -211,15 +211,29 @@ export function nextTurnPhase(state: GameState, seat: number): Phase {
   return "playing";
 }
 
-export interface MoveOutcome {
-  ok: boolean;
-  error?: string;
-  tap?: CellUpdate;
-  steps?: ExplosionStep[];
-  callouts?: Callout[];
-  /** Chaos mode: the drop that landed at the end of this move, if one did. */
-  drop?: CellUpdate;
-}
+/**
+ * A move played, with everything the board needs to show it, or refused with
+ * the reason. Each side spells out the other's fields as absent, so a caller
+ * that only wants the steps can read them without narrowing first.
+ */
+export type MoveOutcome =
+  | {
+      ok: true;
+      error?: undefined;
+      tap: CellUpdate;
+      steps: ExplosionStep[];
+      callouts: Callout[];
+      /** Chaos mode: the drop that landed at the end of this move, if one did. */
+      drop?: CellUpdate;
+    }
+  | {
+      ok: false;
+      error: string;
+      tap?: undefined;
+      steps?: undefined;
+      callouts?: undefined;
+      drop?: undefined;
+    };
 
 /**
  * Everything a move needs that is not the board.
@@ -407,7 +421,7 @@ export function applyMove(
     const tap: CellUpdate = { r, c, dots: 3, owner: player.team };
     state.lastMove = { r, c, seat: playerIndex };
     advancePlacement(state, deps);
-    return { ok: true, tap, steps: [] };
+    return { ok: true, tap, steps: [], callouts: [] };
   }
 
   // The team's, not the seat's: on your turn any circle of your colour is yours

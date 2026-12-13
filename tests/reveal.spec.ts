@@ -86,7 +86,7 @@ test("the draw ends on schedule when the seat it drew walks out", async ({ brows
   const sockets: Socket[] = [];
   const host = io(SERVER, { transports: ["websocket"], forceNew: true });
   sockets.push(host);
-  await new Promise((r) => host.on("connect", r));
+  await new Promise<void>((r) => host.on("connect", () => r()));
 
   const made: any = await new Promise((r) => host.emit("room:create", { name: "Hosty" }, r));
   expect(made.ok, "the room should be created").toBe(true);

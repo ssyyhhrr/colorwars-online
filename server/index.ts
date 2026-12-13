@@ -3,16 +3,16 @@ import { createServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
-import { Server } from "socket.io";
+import { Server as IOServer } from "socket.io";
 import { DEFAULT_PORT, listenWithFallback } from "./port";
 import { ANCHOR, hasAnchor, roomLineFor, withRoomLine } from "./preview";
-import { registerHandlers, roomFacts } from "./rooms";
+import { type Server, registerHandlers, roomFacts } from "./rooms";
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const app = express();
 const httpServer = createServer(app);
-const io = new Server(httpServer);
+const io: Server = new IOServer(httpServer);
 
 const clientDist = path.resolve(dirname, "../client/dist");
 

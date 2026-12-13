@@ -1,5 +1,5 @@
 import { randomInt, randomUUID } from "node:crypto";
-import type { Server, Socket } from "socket.io";
+import type { Server as IOServer, Socket as IOSocket } from "socket.io";
 import { firstFreeColor, isColorIndex } from "../shared/colors";
 import {
   MAX_PLAYERS,
@@ -28,6 +28,21 @@ import type {
   TournamentStanding,
   TournamentView,
 } from "../shared/types";
+import type { ClientToServerEvents, ServerToClientEvents, SocketData, Untrusted } from "../shared/protocol";
+
+/** The server's Socket.IO types: the client's events as they arrive, untrusted. */
+export type Server = IOServer<
+  Untrusted<ClientToServerEvents>,
+  ServerToClientEvents,
+  Record<never, never>,
+  SocketData
+>;
+export type Socket = IOSocket<
+  Untrusted<ClientToServerEvents>,
+  ServerToClientEvents,
+  Record<never, never>,
+  SocketData
+>;
 
 const RECONNECT_MS = 60_000;
 /**
@@ -1657,7 +1672,7 @@ export function registerHandlers(io: Server, socket: Socket): void {
     // A power-up firing is a beat of the move too, and a longer one than a
     // wave, so the two are counted apart — the seat receiving the turn is
     // locked out of those beats exactly as it is out of the cascade.
-    const shown = outcome.steps!;
+    const shown = outcome.steps;
     const waves = shown.filter((s) => !s.effect).length;
     room.clockHeldUntil = Math.max(room.clockHeldUntil, Date.now() + moveShowMs(waves, shown.length - waves));
     syncClock(room);
@@ -1667,9 +1682,9 @@ export function registerHandlers(io: Server, socket: Socket): void {
         reason: "move",
         move: {
           playerIndex: seat,
-          tap: outcome.tap!,
-          steps: outcome.steps!,
-          callouts: outcome.callouts ?? [],
+          tap: outcome.tap,
+          steps: outcome.steps,
+          callouts: outcome.callouts,
           // Already in the grid this update carries; here so the board knows
           // which square is new and can land the marker on it.
           ...(outcome.drop ? { drop: outcome.drop } : null),
