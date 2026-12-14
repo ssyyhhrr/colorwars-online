@@ -234,9 +234,21 @@ textarea {
   gap: 6px;
 }
 
+/* A tap target about 44px square around a 1.15em mark, with negative margins
+   handing every pixel back so the line lays out as if it were the bare icon.
+   Sideways it takes the 6px gap up to "syhr" and stops at that link's edge;
+   nothing follows it, so the right side takes the rest of the 44px. Up and
+   down it stretches to fill its line, then reaches 6px up through the first
+   footer's bottom padding, stopping at the line whose link sits right above
+   this icon, and 21px down, a pixel short of the bottom of the page (this
+   footer's 6px padding and the page's 16px), so it cannot make the page
+   scroll. The mark stays centred on the line, exactly where it was. */
 .icon-link {
   display: inline-flex;
   align-items: center;
+  align-self: stretch;
+  padding: 6px calc(38px - 1.15em) 21px 6px;
+  margin: -6px calc(1.15em - 38px) -21px -6px;
 }
 
 /* Sized in em so the mark tracks the footer text, and shown as a block so it
@@ -246,6 +258,19 @@ textarea {
   display: block;
   width: 1.15em;
   height: 1.15em;
+}
+
+/* The browser's own focus ring, moved from the target to the mark, so it hugs
+   the icon as it did before the target grew instead of covering the end of
+   "syhr". The offset puts it where Chrome draws it round a focused link. */
+.icon-link:focus-visible {
+  outline: none;
+}
+
+.icon-link:focus-visible svg {
+  outline: auto 1px;
+  outline-color: -webkit-focus-ring-color;
+  outline-offset: 1px;
 }
 
 .icon-link:hover {

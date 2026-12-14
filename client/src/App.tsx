@@ -1258,11 +1258,11 @@ export default function App() {
           syhr
         </a>
         <a
-          href="https://sy.hr/github"
+          href="https://github.com/ssyyhhrr/colorwars-online"
           target="_blank"
           rel="noreferrer"
           className="icon-link"
-          aria-label="syhr on GitHub"
+          aria-label="Source code on GitHub"
         >
           <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
             <path
